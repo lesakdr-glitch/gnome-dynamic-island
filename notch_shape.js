@@ -20,7 +20,7 @@ export function roundedRectPath(cr, x, y, w, h, r) {
  * and smooth rounded bottom corners, pure #000000 body, optional artwork glow,
  * and subtle hairline edge highlight.
  */
-export function drawAtollNotchBackdrop(cr, w, h, topR, botR, lensMode, glowRgb = null) {
+export function drawAtollNotchBackdrop(cr, w, h, topR, botR, lensMode, glowRgb = null, glowSecondaryRgb = null, isCollapsed = false) {
     cr.save();
     cr.setOperator(Cairo.Operator.CLEAR);
     cr.paint();
@@ -58,29 +58,67 @@ export function drawAtollNotchBackdrop(cr, w, h, topR, botR, lensMode, glowRgb =
     cr.setSourceRGBA(0, 0, 0, 1.0);
     cr.fillPreserve();
 
-    // Subtle radial artwork ambient glow behind left cover
+    // Artwork-reactive ambient glow + subtle edge rim tint
     if (glowRgb) {
         cr.save();
         cr.clipPreserve();
         const [r, g, b] = glowRgb;
-        const cx = Math.min(w * 0.24, 130);
-        const cy = h * 0.56;
-        const rad = Math.max(120, h * 0.85);
-        const radial = new Cairo.RadialGradient(cx, cy, 10, cx, cy, rad);
-        radial.addColorStopRGBA(0.0, r / 255, g / 255, b / 255, 0.20);
-        radial.addColorStopRGBA(0.55, r / 255, g / 255, b / 255, 0.06);
-        radial.addColorStopRGBA(1.0, r / 255, g / 255, b / 255, 0.0);
-        cr.setSource(radial);
-        cr.paint();
+        const [sr, sg, sb] = glowSecondaryRgb || glowRgb;
+
+        if (isCollapsed) {
+            const cx = Math.min(w * 0.14, 34);
+            const cy = h * 0.5;
+            const rad = Math.max(110, w * 0.68);
+            const radial = new Cairo.RadialGradient(cx, cy, 4, cx, cy, rad);
+            radial.addColorStopRGBA(0.0, r / 255, g / 255, b / 255, 0.28);
+            radial.addColorStopRGBA(0.45, r / 255, g / 255, b / 255, 0.11);
+            radial.addColorStopRGBA(1.0, sr / 255, sg / 255, sb / 255, 0.0);
+            cr.setSource(radial);
+            cr.paint();
+
+            const rightWash = new Cairo.RadialGradient(w * 0.85, h * 0.5, 4, w * 0.85, h * 0.5, w * 0.45);
+            rightWash.addColorStopRGBA(0.0, sr / 255, sg / 255, sb / 255, 0.12);
+            rightWash.addColorStopRGBA(1.0, sr / 255, sg / 255, sb / 255, 0.0);
+            cr.setSource(rightWash);
+            cr.paint();
+        } else {
+            const cx = Math.min(w * 0.19, 118);
+            const cy = h * 0.54;
+            const rad = Math.max(220, w * 0.54);
+            const radial = new Cairo.RadialGradient(cx, cy, 12, cx, cy, rad);
+            radial.addColorStopRGBA(0.0, r / 255, g / 255, b / 255, 0.36);
+            radial.addColorStopRGBA(0.42, r / 255, g / 255, b / 255, 0.16);
+            radial.addColorStopRGBA(0.80, r / 255, g / 255, b / 255, 0.04);
+            radial.addColorStopRGBA(1.0, r / 255, g / 255, b / 255, 0.0);
+            cr.setSource(radial);
+            cr.paint();
+
+            const wash = new Cairo.RadialGradient(w * 0.72, h * 0.46, 10, w * 0.72, h * 0.46, w * 0.58);
+            wash.addColorStopRGBA(0.0, sr / 255, sg / 255, sb / 255, 0.15);
+            wash.addColorStopRGBA(0.55, sr / 255, sg / 255, sb / 255, 0.05);
+            wash.addColorStopRGBA(1.0, sr / 255, sg / 255, sb / 255, 0.0);
+            cr.setSource(wash);
+            cr.paint();
+        }
         cr.restore();
         traceNotch();
     }
 
-    // Subtle specular rim along the notch silhouette (excluding top y=0 join)
+    // Subtle specular rim along the notch silhouette (tinted lightly by artwork when playing)
     const rimGrad = new Cairo.LinearGradient(0, 2, 0, h);
-    rimGrad.addColorStopRGBA(0.0, 1, 1, 1, 0.03);
-    rimGrad.addColorStopRGBA(0.4, 1, 1, 1, 0.07);
-    rimGrad.addColorStopRGBA(1.0, 1, 1, 1, 0.13);
+    if (glowRgb) {
+        const [r, g, b] = glowRgb;
+        const rr = 0.65 + 0.35 * (r / 255);
+        const rg = 0.65 + 0.35 * (g / 255);
+        const rb = 0.65 + 0.35 * (b / 255);
+        rimGrad.addColorStopRGBA(0.0, rr, rg, rb, 0.05);
+        rimGrad.addColorStopRGBA(0.45, rr, rg, rb, 0.12);
+        rimGrad.addColorStopRGBA(1.0, rr, rg, rb, 0.22);
+    } else {
+        rimGrad.addColorStopRGBA(0.0, 1, 1, 1, 0.03);
+        rimGrad.addColorStopRGBA(0.4, 1, 1, 1, 0.07);
+        rimGrad.addColorStopRGBA(1.0, 1, 1, 1, 0.13);
+    }
     cr.setSource(rimGrad);
     cr.setLineWidth(1.0);
     cr.stroke();
@@ -448,20 +486,47 @@ export function loadArtworkPixbufAsync(artUrl, cb) {
             }
             const stream = Gio.MemoryInputStream.new_from_bytes(bytes);
             const pixbuf = GdkPixbuf.Pixbuf.new_from_stream_at_scale(stream, 128, 128, true, null);
-            const accent = extractVibrantAccent(pixbuf);
-            cb(pixbuf, accent);
+            const { primary, secondary } = extractArtworkPalette(pixbuf);
+            cb(pixbuf, primary, secondary);
         } catch (_e) {
-            cb(null, null);
+            cb(null, null, null);
         }
     });
 }
 
-function extractVibrantAccent(pixbuf) {
+function boostVibrantColor(r, g, b) {
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const mid = (maxC + minC) * 0.5;
+    const satBoost = 1.24;
+    const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+    let nr = clamp(mid + (r - mid) * satBoost);
+    let ng = clamp(mid + (g - mid) * satBoost);
+    let nb = clamp(mid + (b - mid) * satBoost);
+    const maxOut = Math.max(nr, ng, nb, 1);
+    if (maxOut < 140) {
+        const lift = 145 / maxOut;
+        nr = clamp(nr * lift);
+        ng = clamp(ng * lift);
+        nb = clamp(nb * lift);
+    }
+    return [nr, ng, nb];
+}
+
+function colorDistSq(a, b) {
+    const dr = a[0] - b[0];
+    const dg = a[1] - b[1];
+    const db = a[2] - b[2];
+    return dr * dr + dg * dg + db * db;
+}
+
+function extractArtworkPalette(pixbuf) {
+    const fallback = [110, 168, 254];
     if (!pixbuf)
-        return [110, 168, 254];
-    const small = pixbuf.scale_simple(16, 16, GdkPixbuf.InterpType.NEAREST);
+        return { primary: fallback, secondary: fallback };
+    const small = pixbuf.scale_simple(24, 24, GdkPixbuf.InterpType.BILINEAR);
     if (!small)
-        return [110, 168, 254];
+        return { primary: fallback, secondary: fallback };
 
     const pixels = small.get_pixels();
     const w = small.get_width();
@@ -469,8 +534,12 @@ function extractVibrantAccent(pixbuf) {
     const stride = small.get_rowstride();
     const ch = small.get_has_alpha() ? 4 : 3;
 
-    let bestScore = -1;
-    let bestRgb = [110, 168, 254];
+    // 10x10x10 quantized color histogram weighted by saturation + area coverage
+    const buckets = new Map();
+    let avgR = 0;
+    let avgG = 0;
+    let avgB = 0;
+    let avgN = 0;
 
     for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
@@ -478,22 +547,60 @@ function extractVibrantAccent(pixbuf) {
             const r = pixels[idx];
             const g = pixels[idx + 1];
             const b = pixels[idx + 2];
+            if (ch === 4 && pixels[idx + 3] < 40)
+                continue;
+
+            avgR += r;
+            avgG += g;
+            avgB += b;
+            avgN++;
+
             const maxC = Math.max(r, g, b);
             const minC = Math.min(r, g, b);
             const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
             const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-            if (lum < 0.14 || lum > 0.92)
+            if (lum < 0.08 || lum > 0.94 || sat < 0.14)
                 continue;
-            const score = sat * 2.2 + (1.0 - Math.abs(lum - 0.55));
-            if (score > bestScore) {
-                bestScore = score;
-                bestRgb = [
-                    Math.min(255, Math.round(r * 1.12 + 16)),
-                    Math.min(255, Math.round(g * 1.12 + 16)),
-                    Math.min(255, Math.round(b * 1.12 + 16)),
-                ];
+
+            const weight = (0.25 + sat * 2.4) * (1.15 - Math.abs(lum - 0.50));
+            const kr = Math.min(9, r >> 5);
+            const kg = Math.min(9, g >> 5);
+            const kb = Math.min(9, b >> 5);
+            const key = (kr << 8) | (kg << 4) | kb;
+            let entry = buckets.get(key);
+            if (!entry) {
+                entry = { wSum: 0, rSum: 0, gSum: 0, bSum: 0 };
+                buckets.set(key, entry);
             }
+            entry.wSum += weight;
+            entry.rSum += r * weight;
+            entry.gSum += g * weight;
+            entry.bSum += b * weight;
         }
     }
-    return bestRgb;
+
+    if (buckets.size === 0) {
+        if (avgN > 0) {
+            const c = boostVibrantColor(avgR / avgN, avgG / avgN, avgB / avgN);
+            return { primary: c, secondary: c };
+        }
+        return { primary: fallback, secondary: fallback };
+    }
+
+    const sorted = Array.from(buckets.values())
+        .sort((a, b) => b.wSum - a.wSum)
+        .map((e) => ({
+            wSum: e.wSum,
+            rgb: boostVibrantColor(e.rSum / e.wSum, e.gSum / e.wSum, e.bSum / e.wSum),
+        }));
+
+    const primary = sorted[0].rgb;
+    let secondary = primary;
+    for (let i = 1; i < sorted.length; i++) {
+        if (colorDistSq(primary, sorted[i].rgb) > 3600) {
+            secondary = sorted[i].rgb;
+            break;
+        }
+    }
+    return { primary, secondary };
 }

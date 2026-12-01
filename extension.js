@@ -119,6 +119,7 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._lastArtUrl = null;
         this._artPixbuf = null;
         this._accentRgb = [130, 170, 255];
+        this._accentSecondaryRgb = [130, 170, 255];
         this._hovered = false;
 
         this._settings = this.getSettings();
@@ -349,9 +350,12 @@ export default class AtollDynamicIslandExtension extends Extension {
                 else if (this._showCameraLens)
                     lensMode = 'lens';
             }
-            const glow = this._expanded && this._activeTab === 'home' && this._mpris?.active
-                ? this._accentRgb : null;
-            drawAtollNotchBackdrop(cr, w, h, this._topR, this._botR, lensMode, glow);
+            const isCollapsedMedia = !this._expanded && !this._hudState && !this._bannerNotif && Boolean(this._mpris?.active);
+            const isExpandedHome = this._expanded && this._activeTab === 'home' && Boolean(this._mpris?.active);
+            const showGlow = isExpandedHome || isCollapsedMedia;
+            const glow = showGlow ? this._accentRgb : null;
+            const glow2 = showGlow ? this._accentSecondaryRgb : null;
+            drawAtollNotchBackdrop(cr, w, h, this._topR, this._botR, lensMode, glow, glow2, isCollapsedMedia);
             cr.$dispose();
         });
         this._root.connect('notify::allocation', () => {
@@ -737,8 +741,10 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._heroTitle = new St.Label({ style_class: 'atoll-media-title' });
         this._heroTitle.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._heroTitle.clutter_text.single_line_mode = true;
         this._heroArtist = new St.Label({ style_class: 'atoll-media-artist' });
         this._heroArtist.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._heroArtist.clutter_text.single_line_mode = true;
         rightCol.add_child(this._heroTitle);
         rightCol.add_child(this._heroArtist);
 
@@ -1464,12 +1470,13 @@ export default class AtollDynamicIslandExtension extends Extension {
             this._lyrics?.clear();
         if (media && media.artUrl && media.artUrl !== this._lastArtUrl) {
             this._lastArtUrl = media.artUrl;
-            loadArtworkPixbufAsync(media.artUrl, (pixbuf, accent) => {
+            loadArtworkPixbufAsync(media.artUrl, (pixbuf, accent, secondary) => {
                 if (this._destroyed)
                     return;
                 this._artPixbuf = pixbuf;
                 if (accent)
                     this._accentRgb = accent;
+                this._accentSecondaryRgb = secondary || accent || this._accentRgb;
                 this._miniArt?.setPixbuf(pixbuf, this._accentRgb);
                 this._heroArt?.setPixbuf(pixbuf, this._accentRgb);
                 this._miniEq?.setAccent(this._accentRgb);
@@ -1480,6 +1487,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             this._lastArtUrl = null;
             this._artPixbuf = null;
             this._accentRgb = [130, 170, 255];
+            this._accentSecondaryRgb = [130, 170, 255];
             this._miniArt?.setPixbuf(null, this._accentRgb);
             this._heroArt?.setPixbuf(null, this._accentRgb);
             this._miniEq?.setAccent(this._accentRgb);
@@ -1521,10 +1529,15 @@ export default class AtollDynamicIslandExtension extends Extension {
     }
 
     _calcCollapsedMediaWidth(media, text, wordCount = 0) {
-        const minW = media
+        const showDot = this._privacyIndicatorEnabled && (this._cameraActive || this._micActive);
+        const privacyExtra = showDot ? 18 : 0;
+        const minW = (media
             ? (this._timerRunning ? W_MEDIA_TIMER : W_MEDIA)
-            : W_TIMER;
-        if (!text || !this._miniTitle?.clutter_text)
+            : W_TIMER) + privacyExtra;
+
+        // Keep regular titles / YouTube videos compact with clean "..." ellipsis;
+        // dynamically expand only when showing multi-word synced lyrics.
+        if (wordCount <= 0 || !text || !this._miniTitle?.clutter_text)
             return minW;
 
         const mon = Main.layoutManager.primaryMonitor;
@@ -1539,8 +1552,6 @@ export default class AtollDynamicIslandExtension extends Extension {
             textPx = text.length * 7;
         }
 
-        const showDot = this._privacyIndicatorEnabled && (this._cameraActive || this._micActive);
-        const privacyExtra = showDot ? 18 : 0;
         const timerExtra = this._timerRunning ? 66 : 0;
         const chromeW = (media ? 94 : 46) + timerExtra + privacyExtra;
         const wordsPad = wordCount > 1 ? (wordCount - 1) * 1.5 + 14 : 10;
