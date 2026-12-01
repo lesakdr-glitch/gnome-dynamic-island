@@ -1,0 +1,431 @@
+.atoll-root {
+    background-color: transparent;
+}
+
+.atoll-content {
+    color: #ffffff;
+}
+
+/* Collapsed pill states */
+.atoll-collapsed-idle {
+    padding: 4px 12px;
+}
+
+.atoll-collapsed-media {
+    padding: 4px 14px 5px 14px;
+    spacing: 10px;
+}
+
+.atoll-mini-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.atoll-collapsed-notif {
+    padding: 5px 16px 6px 16px;
+    spacing: 10px;
+}
+
+.atoll-notif-pill-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.atoll-notif-pill-body {
+    font-size: 11px;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.65);
+}
+
+.atoll-notif-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 99px;
+    background-color: #3b82f6;
+}
+
+.atoll-collapsed-hud {
+    padding: 5px 18px 6px 18px;
+    spacing: 10px;
+}
+
+.atoll-hud-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.atoll-hud-track {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-radius: 99px;
+    height: 5px;
+    width: 112px;
+}
+
+.atoll-hud-fill {
+    background-color: #4ade80;
+    border-radius: 99px;
+    height: 5px;
+}
+
+.atoll-hud-fill-muted {
+    background-color: #f87171;
+    border-radius: 99px;
+    height: 5px;
+}
+
+.atoll-hud-value {
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.atoll-swatch {
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.atoll-timer-pill-badge {
+    background-color: rgba(251, 146, 60, 0.16);
+    border: 1px solid rgba(251, 146, 60, 0.30);
+    border-radius: 99px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #fdba74;
+}
+
+/* Expanded shell */
+.atoll-expanded-shell {
+    padding: 12px 24px 16px 24px;
+    spacing: 10px;
+}
+
+.atoll-header {
+    spacing: 10px;
+}
+
+.atoll-tab-strip {
+    spacing: 6px;
+}
+
+.atoll-tab-btn {
+    border-radius: 99px;
+    padding: 6px 12px;
+    background-color: transparent;
+    color: rgba(255, 255, 255, 0.56);
+}
+
+.atoll-tab-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.atoll-tab-btn-active {
+    border-radius: 99px;
+    padding: 6px 13px;
+    background-color: #1c1c1e;
+    color: #ffffff;
+}
+
+.atoll-tab-badge {
+    background-color: #3b82f6;
+    color: #ffffff;
+    border-radius: 99px;
+    padding: 0 5px;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.atoll-util-btn {
+    border-radius: 99px;
+    padding: 5px 6px;
+    spacing: 5px;
+    background-color: transparent;
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.atoll-util-btn:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+
+.atoll-util-btn-active {
+    border-radius: 99px;
+    padding: 5px 8px;
+    spacing: 5px;
+    background-color: rgba(59, 130, 246, 0.25);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* Home Media view */
+.atoll-home-box {
+    spacing: 22px;
+    padding: 4px 4px 2px 4px;
+}
+
+.atoll-media-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.atoll-media-artist {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.56);
+}
+
+.atoll-scrubber-col {
+    spacing: 5px;
+    padding-top: 8px;
+}
+
+.atoll-scrubber-track {
+    background-color: rgba(255, 255, 255, 0.18);
+    border-radius: 99px;
+    height: 4px;
+}
+
+.atoll-scrubber-fill {
+    background-color: #e5e5ea;
+    border-radius: 99px;
+    height: 4px;
+}
+
+.atoll-time-label {
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: rgba(255, 255, 255, 0.48);
+}
+
+.atoll-controls-row {
+    spacing: 24px;
+    padding-top: 6px;
+}
+
+.atoll-ctrl-bare {
+    border-radius: 99px;
+    padding: 6px 8px;
+    background-color: transparent;
+    color: #ffffff;
+}
+
+.atoll-ctrl-bare:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+.atoll-idle-cards {
+    spacing: 10px;
+    padding-top: 6px;
+}
+
+.atoll-idle-card {
+    background-color: #111114;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 14px;
+    padding: 14px 16px;
+    spacing: 4px;
+}
+
+.atoll-idle-card-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.52);
+}
+
+.atoll-idle-card-val {
+    font-size: 14px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+/* Audio sink inline strip */
+.atoll-sink-strip {
+    background-color: #111114;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 6px 10px;
+    spacing: 6px;
+}
+
+.atoll-sink-item {
+    border-radius: 8px;
+    padding: 4px 10px;
+    background-color: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.atoll-sink-item:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.atoll-sink-item-active {
+    border-radius: 8px;
+    padding: 4px 10px;
+    background-color: rgba(59, 130, 246, 0.25);
+    border: 1px solid rgba(96, 165, 250, 0.45);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+/* Notifications tab */
+.atoll-notif-list {
+    spacing: 6px;
+}
+
+.atoll-notif-card {
+    background-color: #111114;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 12px;
+    padding: 8px 12px;
+    spacing: 10px;
+}
+
+.atoll-notif-card:hover {
+    background-color: #17171c;
+    border-color: rgba(255, 255, 255, 0.12);
+}
+
+.atoll-notif-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.atoll-notif-meta {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.atoll-notif-body {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.68);
+}
+
+.atoll-notif-dismiss {
+    border-radius: 99px;
+    padding: 4px;
+    background-color: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.65);
+}
+
+.atoll-notif-dismiss:hover {
+    background-color: rgba(248, 113, 113, 0.24);
+    color: #fecaca;
+}
+
+.atoll-empty-hint {
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+/* Timer tab */
+.atoll-timer-panel {
+    spacing: 10px;
+    padding-top: 2px;
+}
+
+.atoll-timer-clock {
+    font-size: 34px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #ffffff;
+    padding: 0 12px;
+}
+
+.atoll-preset-btn {
+    border-radius: 99px;
+    padding: 5px 12px;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.atoll-preset-btn:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+.atoll-timer-primary-btn {
+    border-radius: 99px;
+    padding: 6px 18px;
+    background-color: #f97316;
+    color: #000000;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.atoll-timer-primary-btn:hover {
+    background-color: #fb923c;
+}
+
+/* Stats tab */
+.atoll-stats-root {
+    spacing: 8px;
+}
+
+.atoll-stats-row {
+    spacing: 10px;
+}
+
+.atoll-stat-card {
+    background-color: #111114;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 14px;
+    padding: 10px 12px 10px 12px;
+    spacing: 4px;
+}
+
+.atoll-stat-head {
+    spacing: 6px;
+}
+
+.atoll-stat-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.62);
+}
+
+.atoll-stat-val {
+    font-size: 16px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #ffffff;
+}
+
+.atoll-stat-dual-sub {
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.atoll-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 99px;
+    background-color: #4ade80;
+}
+
+.atoll-live-text {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.65);
+}
