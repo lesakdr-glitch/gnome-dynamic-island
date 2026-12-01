@@ -6,6 +6,35 @@ const LRCLIB_GET_URL = 'https://lrclib.net/api/get';
 const LRCLIB_SEARCH_URL = 'https://lrclib.net/api/search';
 const USER_AGENT = 'gnome-atoll/1.0';
 const LRC_TAG_RE = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+const WORD_TAG_RE = /<(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?>/g;
+
+function parseWordTimedSegment(rawSegment) {
+    WORD_TAG_RE.lastIndex = 0;
+    const tags = [];
+    let m;
+    while ((m = WORD_TAG_RE.exec(rawSegment)) !== null) {
+        const min = parseInt(m[1], 10);
+        const sec = parseInt(m[2], 10);
+        const fracRaw = m[3] ?? '0';
+        const frac = parseInt(fracRaw, 10) / Math.pow(10, fracRaw.length);
+        tags.push({ idx: m.index, end: WORD_TAG_RE.lastIndex, time: min * 60 + sec + frac });
+    }
+    if (tags.length === 0)
+        return { text: rawSegment.trim(), wordEntries: null };
+
+    const wordEntries = [];
+    for (let i = 0; i < tags.length; i++) {
+        const start = tags[i].end;
+        const end = i + 1 < tags.length ? tags[i + 1].idx : rawSegment.length;
+        const chunk = rawSegment.slice(start, end).trim();
+        if (!chunk)
+            continue;
+        for (const w of chunk.split(/\s+/).filter(Boolean))
+            wordEntries.push({ time: tags[i].time, text: w });
+    }
+    const cleanText = rawSegment.replace(WORD_TAG_RE, '').replace(/\s{2,}/g, ' ').trim();
+    return { text: cleanText, wordEntries: wordEntries.length > 0 ? wordEntries : null };
+}
 
 const SPEED_VARIANT_RE = /\b(slowed|speed\s*up|sped\s*up|nightcore|reverb)\b/i;
 const BRACKET_NOISE_RE = /\s*[\(\[]\s*(?:slowed|speed\s*up|sped\s*up|reverb|nightcore|remix|official|lyric(?:\s+video)?|lyrics|audio|music\s+video|video|visualizer|explicit|clean|prod\.?|feat\.?|ft\.?|featuring|clip|клип|премьера|сниппет)[^\)\]]*[\)\]]/gi;
@@ -53,9 +82,9 @@ export function parseLrc(lrcText, plainText = '') {
             }
             if (times.length === 0)
                 continue;
-            const text = rawLine.slice(lastIdx).trim();
+            const { text, wordEntries } = parseWordTimedSegment(rawLine.slice(lastIdx));
             for (const time of times)
-                parsed.push({ time, text });
+                parsed.push({ time, text, wordEntries });
         }
         if (parsed.length > 0) {
             parsed.sort((a, b) => a.time - b.time);
@@ -389,7 +418,7 @@ export class LyricsManager {
             };
         }
 
-        const t = Math.max(0, positionSec) + 0.15;
+        const t = Math.max(0, positionSec) + 0.12;
         let activeIdx = -1;
         let lo = 0;
         let hi = lines.length - 1;
@@ -409,14 +438,58 @@ export class LyricsManager {
                 next: lines[0]?.text ?? '',
                 synced: true,
                 hasLyrics: true,
+                lineIndex: -1,
+                words: [],
+                activeWordIdx: -1,
             };
         }
 
+        const line = lines[activeIdx];
+        const current = line?.text ?? '';
+        let words = [];
+        let activeWordIdx = -1;
+
+        if (line?.wordEntries && line.wordEntries.length > 0) {
+            words = line.wordEntries.map((e) => e.text);
+            for (let i = 0; i < line.wordEntries.length; i++) {
+                if (line.wordEntries[i].time <= t)
+                    activeWordIdx = i;
+                else
+                    break;
+            }
+            if (activeWordIdx < 0)
+                activeWordIdx = 0;
+        } else if (current) {
+            words = current.split(/\s+/).filter(Boolean);
+            if (words.length > 0) {
+                const nextTime = activeIdx + 1 < lines.length ? lines[activeIdx + 1].time : line.time + 5.5;
+                const rawSpan = Math.max(0.7, nextTime - line.time);
+                const estSpan = Math.min(rawSpan, Math.max(1.4, words.length * 0.44));
+                const elapsed = Math.max(0, t - line.time);
+                const progress = Math.max(0, Math.min(0.999, elapsed / estSpan));
+
+                const weights = words.map((w) => Math.max(2, w.replace(/[^\p{L}\p{N}]/gu, '').length));
+                const totalW = weights.reduce((a, b) => a + b, 0);
+                let acc = 0;
+                activeWordIdx = words.length - 1;
+                for (let i = 0; i < words.length; i++) {
+                    acc += weights[i] / totalW;
+                    if (progress < acc) {
+                        activeWordIdx = i;
+                        break;
+                    }
+                }
+            }
+        }
+
         return {
-            current: lines[activeIdx]?.text ?? '',
+            current,
             next: lines[activeIdx + 1]?.text ?? '',
             synced: true,
             hasLyrics: true,
+            lineIndex: activeIdx,
+            words,
+            activeWordIdx,
         };
     }
 

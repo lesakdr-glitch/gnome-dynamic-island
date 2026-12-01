@@ -20,7 +20,7 @@ export function roundedRectPath(cr, x, y, w, h, r) {
  * and smooth rounded bottom corners, pure #000000 body, optional artwork glow,
  * and subtle hairline edge highlight.
  */
-export function drawAtollNotchBackdrop(cr, w, h, topR, botR, showCameraLens, glowRgb = null) {
+export function drawAtollNotchBackdrop(cr, w, h, topR, botR, lensMode, glowRgb = null) {
     cr.save();
     cr.setOperator(Cairo.Operator.CLEAR);
     cr.paint();
@@ -85,21 +85,52 @@ export function drawAtollNotchBackdrop(cr, w, h, topR, botR, showCameraLens, glo
     cr.setLineWidth(1.0);
     cr.stroke();
 
-    // Recessed MacBook-style camera lens in centered idle notch
-    if (showCameraLens) {
+    // Recessed camera lens or live privacy indicator in centered idle notch
+    const mode = lensMode === true ? 'lens' : (lensMode || 'none');
+    if (mode !== 'none') {
         const cx = w * 0.5;
         const cy = h * 0.48;
-        cr.arc(cx, cy, 5.2, 0, Math.PI * 2);
-        cr.setSourceRGBA(0.09, 0.10, 0.13, 0.95);
-        cr.fill();
+        if (mode === 'camera' || mode === 'mic') {
+            const [pr, pg, pb] = mode === 'camera'
+                ? [0.188, 0.820, 0.345]  // #30D158
+                : [1.000, 0.624, 0.039]; // #FF9F0A
 
-        cr.arc(cx, cy, 3.0, 0, Math.PI * 2);
-        cr.setSourceRGBA(0.05, 0.14, 0.24, 0.95);
-        cr.fill();
+            // Soft radial glow
+            const glow = new Cairo.RadialGradient(cx, cy, 1.5, cx, cy, 13.0);
+            glow.addColorStopRGBA(0.0, pr, pg, pb, 0.48);
+            glow.addColorStopRGBA(0.55, pr, pg, pb, 0.16);
+            glow.addColorStopRGBA(1.0, pr, pg, pb, 0.0);
+            cr.arc(cx, cy, 13.0, 0, Math.PI * 2);
+            cr.setSource(glow);
+            cr.fill();
 
-        cr.arc(cx - 1.1, cy - 1.1, 1.1, 0, Math.PI * 2);
-        cr.setSourceRGBA(0.45, 0.68, 0.95, 0.42);
-        cr.fill();
+            // Dark outer bezel
+            cr.arc(cx, cy, 5.4, 0, Math.PI * 2);
+            cr.setSourceRGBA(0.06, 0.07, 0.09, 0.96);
+            cr.fill();
+
+            // Glowing privacy dot core
+            cr.arc(cx, cy, 3.6, 0, Math.PI * 2);
+            cr.setSourceRGBA(pr, pg, pb, 0.98);
+            cr.fill();
+
+            // Specular pinpoint
+            cr.arc(cx - 1.0, cy - 1.0, 1.1, 0, Math.PI * 2);
+            cr.setSourceRGBA(1.0, 1.0, 1.0, 0.55);
+            cr.fill();
+        } else {
+            cr.arc(cx, cy, 5.2, 0, Math.PI * 2);
+            cr.setSourceRGBA(0.09, 0.10, 0.13, 0.95);
+            cr.fill();
+
+            cr.arc(cx, cy, 3.0, 0, Math.PI * 2);
+            cr.setSourceRGBA(0.05, 0.14, 0.24, 0.95);
+            cr.fill();
+
+            cr.arc(cx - 1.1, cy - 1.1, 1.1, 0, Math.PI * 2);
+            cr.setSourceRGBA(0.45, 0.68, 0.95, 0.42);
+            cr.fill();
+        }
     }
 
     cr.restore();

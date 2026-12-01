@@ -19,8 +19,45 @@
 .atoll-mini-title {
     font-size: 12px;
     font-weight: 600;
-    max-width: 190px;
     color: rgba(255, 255, 255, 0.94);
+}
+
+.atoll-mini-words {
+    spacing: 4px;
+}
+
+.atoll-mini-word {
+    font-size: 12px;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.atoll-word-active {
+    color: #ffffff;
+}
+
+.atoll-word-past {
+    color: rgba(255, 255, 255, 0.88);
+}
+
+.atoll-word-next {
+    color: rgba(255, 255, 255, 0.42);
+}
+
+.atoll-privacy-dot-mic {
+    width: 8px;
+    height: 8px;
+    border-radius: 99px;
+    background-color: #FF9F0A;
+    box-shadow: 0 0 8px rgba(255, 159, 10, 0.78);
+}
+
+.atoll-privacy-dot-cam {
+    width: 8px;
+    height: 8px;
+    border-radius: 99px;
+    background-color: #30D158;
+    box-shadow: 0 0 8px rgba(48, 209, 88, 0.78);
 }
 
 .atoll-collapsed-notif {

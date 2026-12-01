@@ -2,6 +2,7 @@
   "name": "macOS Dynamic Island",
   "description": "macOS-style top-center Dynamic Island media notch with MPRIS controls, progress scrubber, waveform, and audio sink switcher",
   "uuid": "dynamic-island@macos",
+  "settings-schema": "org.gnome.shell.extensions.dynamic-island",
   "shell-version": ["50", "51"],
   "version": 1
 }

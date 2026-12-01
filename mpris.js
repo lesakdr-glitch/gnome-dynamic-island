@@ -59,8 +59,12 @@ export class MprisManager {
                 const info = this._players.get(target);
                 if (!info)
                     return;
-                if (changed.PlaybackStatus !== undefined)
+                if (changed.PlaybackStatus !== undefined) {
                     info.playbackStatus = String(changed.PlaybackStatus.deepUnpack() ?? 'Stopped');
+                    info.positionAtMonoUs = GLib.get_monotonic_time();
+                }
+                if (changed.Rate !== undefined)
+                    info.rate = Number(changed.Rate.deepUnpack()) || 1.0;
                 if (changed.Metadata !== undefined)
                     this._applyMetadata(info, changed.Metadata.deepUnpack());
                 if (changed.CanGoNext !== undefined)
@@ -100,6 +104,7 @@ export class MprisManager {
                     return;
                 const [posUs] = params.deepUnpack();
                 info.positionUs = Number(posUs) || 0;
+                info.positionAtMonoUs = GLib.get_monotonic_time();
                 if (target === this._activeBus)
                     this._onUpdate();
             }
@@ -177,6 +182,8 @@ export class MprisManager {
                     trackId: '',
                     lengthUs: 0,
                     positionUs: 0,
+                    positionAtMonoUs: GLib.get_monotonic_time(),
+                    rate: 1.0,
                     canGoNext: true,
                     canGoPrevious: true,
                     shuffle: false,
@@ -227,8 +234,12 @@ export class MprisManager {
                                 info.playbackStatus = String(props.PlaybackStatus.deepUnpack() ?? 'Stopped');
                             if (props.Metadata !== undefined)
                                 this._applyMetadata(info, props.Metadata.deepUnpack());
-                            if (props.Position !== undefined)
+                            if (props.Position !== undefined) {
                                 info.positionUs = Number(props.Position.deepUnpack()) || 0;
+                                info.positionAtMonoUs = GLib.get_monotonic_time();
+                            }
+                            if (props.Rate !== undefined)
+                                info.rate = Number(props.Rate.deepUnpack()) || 1.0;
                             if (props.CanGoNext !== undefined)
                                 info.canGoNext = Boolean(props.CanGoNext.deepUnpack());
                             if (props.CanGoPrevious !== undefined)
@@ -297,6 +308,18 @@ export class MprisManager {
         return this._activeBus ? this._players.get(this._activeBus) ?? null : null;
     }
 
+    getInterpolatedPositionUs(info = this.active) {
+        if (!info)
+            return 0;
+        if (info.playbackStatus !== 'Playing')
+            return info.positionUs || 0;
+        const rate = info.rate > 0 ? info.rate : 1.0;
+        const anchor = info.positionAtMonoUs || GLib.get_monotonic_time();
+        const dtUs = Math.max(0, GLib.get_monotonic_time() - anchor);
+        const est = (info.positionUs || 0) + dtUs * rate;
+        return info.lengthUs > 0 ? Math.min(info.lengthUs, est) : est;
+    }
+
     pollPosition(cb, targetInfo = null) {
         const info = targetInfo ?? this.active;
         if (!info)
@@ -317,6 +340,7 @@ export class MprisManager {
                 try {
                     const [v] = conn.call_finish(res).deepUnpack();
                     info.positionUs = Number(v.deepUnpack()) || 0;
+                    info.positionAtMonoUs = GLib.get_monotonic_time();
                     cb(info);
                 } catch (_e) {}
             }
@@ -397,6 +421,7 @@ export class MprisManager {
             null,
             () => {
                 info.positionUs = posUs;
+                info.positionAtMonoUs = GLib.get_monotonic_time();
                 this._onUpdate();
             }
         );

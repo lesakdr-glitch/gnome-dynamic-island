@@ -5,7 +5,8 @@ A top-center Dynamic Island notch extension for GNOME Shell (50 / 51), written i
 ## Features
 
 - **MPRIS Media Player**: album artwork with ambient glow, progress scrubber, shuffle/repeat/playback controls, and animated equalizer bars.
-- **Synced Lyrics**: automatic LRCLIB fetching with local caching (`~/.cache/gnome-atoll/lyrics/`).
+- **Synced Lyrics**: LRCLIB fetching with metadata cleanup, local caching (`~/.cache/gnome-atoll/lyrics/`), dynamic notch sizing, and per-word animation in the collapsed pill.
+- **Privacy Indicator**: live orange/green indicator when microphone or webcam is active, plus a preference to hide or show the idle camera lens.
 - **Notifications**: live notification pill in the collapsed notch and a dedicated notifications tab.
 - **Timer**: built-in countdown timer with status badge in the collapsed pill.
 - **System Monitor**: live CPU, RAM, disk, network, and GPU (`nvidia-smi`) sparklines.
@@ -16,6 +17,7 @@ A top-center Dynamic Island notch extension for GNOME Shell (50 / 51), written i
 
 - GNOME Shell 50 or 51 (Wayland or X11)
 - Optional: `nvidia-smi` for GPU telemetry in the Stats tab
+- Optional: `fuser` (`psmisc`) for active webcam privacy indicator detection
 
 ## Installation
 

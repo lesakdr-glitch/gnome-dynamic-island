@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.dynamic-island" path="/org/gnome/shell/extensions/dynamic-island/">
+    <key name="show-camera-lens" type="b">
+      <default>true</default>
+      <summary>Show camera lens in idle state</summary>
+      <description>Display the decorative camera lens in the idle notch when neither camera nor microphone is active.</description>
+    </key>
+  </schema>
+</schemalist>

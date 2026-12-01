@@ -50,6 +50,38 @@ function fmtSeconds(sec) {
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+function findPreservedWordIndices(oldWords, newWords) {
+    const n = oldWords.length;
+    const m = newWords.length;
+    if (n === 0 || m === 0)
+        return new Set();
+    const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) {
+        const oi = oldWords[i].toLowerCase();
+        for (let j = m - 1; j >= 0; j--) {
+            if (oi === newWords[j].toLowerCase())
+                dp[i][j] = 1 + dp[i + 1][j + 1];
+            else
+                dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+    }
+    const kept = new Set();
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+        if (oldWords[i].toLowerCase() === newWords[j].toLowerCase()) {
+            kept.add(j);
+            i++;
+            j++;
+        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+            i++;
+        } else {
+            j++;
+        }
+    }
+    return kept;
+}
+
 export default class AtollDynamicIslandExtension extends Extension {
     enable() {
         this._destroyed = false;
@@ -78,12 +110,30 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._timerTickId = 0;
 
         this._posTimerId = 0;
+        this._wordAnimTimerId = 0;
         this._leaveTimerId = 0;
         this._lastMiniText = '';
+        this._lastMiniLineText = '';
+        this._lastMiniWords = [];
+        this._lastMiniWordIdx = -1;
         this._lastArtUrl = null;
         this._artPixbuf = null;
         this._accentRgb = [130, 170, 255];
         this._hovered = false;
+
+        this._settings = this.getSettings();
+        this._showCameraLens = this._settings.get_boolean('show-camera-lens');
+        this._settingsSigId = this._settings.connect('changed::show-camera-lens', () => {
+            this._showCameraLens = this._settings.get_boolean('show-camera-lens');
+            this._backdrop?.queue_repaint();
+        });
+
+        this._micActive = false;
+        this._cameraActive = false;
+        this._camPollId = 0;
+        this._camCancellable = null;
+        this._camCheckBusy = false;
+        this._hasFuser = Boolean(GLib.find_program_in_path('fuser'));
 
         this._stageGrabId = 0;
         this._origOsd = null;
@@ -98,6 +148,7 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._buildUI();
         this._initMixer();
+        this._initCameraMonitor();
         this._initOsdHook();
         this._initNotificationListener();
 
@@ -167,13 +218,21 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._restoreOsdHook();
         this._destroyNotificationListener();
+        this._destroyCameraMonitor();
         this._destroyMixer();
+
+        if (this._settings && this._settingsSigId) {
+            try { this._settings.disconnect(this._settingsSigId); } catch (_e) {}
+            this._settingsSigId = 0;
+        }
+        this._settings = null;
 
         this._mpris?.destroy();
         this._mpris = null;
 
         this._lyrics?.destroy();
         this._lyrics = null;
+        this._clearMiniWordActors();
         this._miniTitle?.remove_all_transitions();
         this._lastMiniText = '';
 
@@ -238,10 +297,19 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._backdrop.connect('repaint', (area) => {
             const cr = area.get_context();
             const [w, h] = area.get_surface_size();
-            const showLens = !this._expanded && !this._hudState && !this._bannerNotif && !this._mpris?.active && !this._timerRunning;
+            const isIdle = !this._expanded && !this._hudState && !this._bannerNotif && !this._mpris?.active && !this._timerRunning;
+            let lensMode = 'none';
+            if (isIdle) {
+                if (this._cameraActive)
+                    lensMode = 'camera';
+                else if (this._micActive)
+                    lensMode = 'mic';
+                else if (this._showCameraLens)
+                    lensMode = 'lens';
+            }
             const glow = this._expanded && this._activeTab === 'home' && this._mpris?.active
                 ? this._accentRgb : null;
-            drawAtollNotchBackdrop(cr, w, h, this._topR, this._botR, showLens, glow);
+            drawAtollNotchBackdrop(cr, w, h, this._topR, this._botR, lensMode, glow);
             cr.$dispose();
         });
         this._root.connect('notify::allocation', () => {
@@ -290,6 +358,12 @@ export default class AtollDynamicIslandExtension extends Extension {
             visible: false,
         });
         this._miniArt = new ArtworkThumb(22, 6, false);
+        this._miniTextWrap = new St.Widget({
+            layout_manager: new Clutter.BinLayout(),
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            clip_to_allocation: true,
+        });
         this._miniTitle = new St.Label({
             style_class: 'atoll-mini-title',
             x_expand: true,
@@ -297,6 +371,14 @@ export default class AtollDynamicIslandExtension extends Extension {
         });
         this._miniTitle.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         this._miniTitle.clutter_text.single_line_mode = true;
+        this._miniWordsBox = new St.BoxLayout({
+            style_class: 'atoll-mini-words',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        this._miniTextWrap.add_child(this._miniTitle);
+        this._miniTextWrap.add_child(this._miniWordsBox);
+
         this._miniTimerPill = new St.Label({
             style_class: 'atoll-timer-pill-badge',
             y_align: Clutter.ActorAlign.CENTER,
@@ -304,10 +386,16 @@ export default class AtollDynamicIslandExtension extends Extension {
         });
         this._miniTimerPill.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
         this._miniEq = new EqualizerBars(4, 20, 14);
+        this._miniPrivacyDot = new St.Widget({
+            style_class: 'atoll-privacy-dot-mic',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
         this._collapsedMediaBox.add_child(this._miniArt);
-        this._collapsedMediaBox.add_child(this._miniTitle);
+        this._collapsedMediaBox.add_child(this._miniTextWrap);
         this._collapsedMediaBox.add_child(this._miniTimerPill);
         this._collapsedMediaBox.add_child(this._miniEq);
+        this._collapsedMediaBox.add_child(this._miniPrivacyDot);
         this._content.add_child(this._collapsedMediaBox);
 
         // Collapsed Inline HUD (Volume / Color)
@@ -1200,14 +1288,17 @@ export default class AtollDynamicIslandExtension extends Extension {
 
                 this._miniArt.visible = Boolean(media);
                 this._miniEq.visible = Boolean(media);
-                this._updateCollapsedMediaText(media, false);
                 this._miniTimerPill.visible = this._timerRunning;
                 if (this._timerRunning)
                     this._miniTimerPill.text = fmtSeconds(this._timerRemainingSec);
 
-                this._curW = media
-                    ? (this._timerRunning ? W_MEDIA_TIMER : W_MEDIA)
-                    : W_TIMER;
+                this._syncMiniPrivacyDot();
+                const collapsedInfo = this._updateCollapsedMediaText(media, false);
+                this._curW = this._calcCollapsedMediaWidth(
+                    media,
+                    collapsedInfo.text,
+                    collapsedInfo.wordCount
+                );
                 this._curH = colH;
                 this._topR = 9;
                 this._botR = 16;
@@ -1266,38 +1357,207 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._refreshView();
     }
 
-    _resolveCollapsedMediaText(media) {
-        if (!media)
-            return 'Таймер активен';
-        const fallback = media.title || media.identity || 'Воспроизведение';
-        if (this._lyrics?.isSynced) {
-            const posSec = media.positionUs > 0 ? media.positionUs / 1e6 : 0;
-            const lrc = this._lyrics.getLinesAt(posSec);
-            if (lrc.synced && lrc.current && lrc.current.trim().length > 0)
-                return lrc.current;
+    _clearMiniWordActors() {
+        if (this._miniWordsBox) {
+            for (const child of this._miniWordsBox.get_children())
+                child.remove_all_transitions();
+            this._miniWordsBox.destroy_all_children();
         }
-        return fallback;
+        this._lastMiniLineText = '';
+        this._lastMiniWords = [];
+        this._lastMiniWordIdx = -1;
+    }
+
+    _syncMiniPrivacyDot() {
+        if (!this._miniPrivacyDot)
+            return;
+        if (this._cameraActive) {
+            this._miniPrivacyDot.style_class = 'atoll-privacy-dot-cam';
+            this._miniPrivacyDot.visible = true;
+        } else if (this._micActive) {
+            this._miniPrivacyDot.style_class = 'atoll-privacy-dot-mic';
+            this._miniPrivacyDot.visible = true;
+        } else {
+            this._miniPrivacyDot.visible = false;
+        }
+    }
+
+    _calcCollapsedMediaWidth(media, text, wordCount = 0) {
+        const minW = media
+            ? (this._timerRunning ? W_MEDIA_TIMER : W_MEDIA)
+            : W_TIMER;
+        if (!text || !this._miniTitle?.clutter_text)
+            return minW;
+
+        const mon = Main.layoutManager.primaryMonitor;
+        const maxW = mon ? Math.min(Math.round(mon.width * 0.42), 720) : 640;
+
+        let textPx = 0;
+        try {
+            const layout = this._miniTitle.clutter_text.create_pango_layout(text);
+            [textPx] = layout.get_pixel_size();
+        } catch (_e) {
+            textPx = text.length * 7;
+        }
+
+        const privacyExtra = (this._cameraActive || this._micActive) ? 18 : 0;
+        const timerExtra = this._timerRunning ? 66 : 0;
+        const chromeW = (media ? 94 : 46) + timerExtra + privacyExtra;
+        const wordsPad = wordCount > 1 ? (wordCount - 1) * 1.5 + 14 : 10;
+        return Math.max(minW, Math.min(maxW, Math.ceil(chromeW + textPx + wordsPad)));
+    }
+
+    _resolveCollapsedLyrics(media) {
+        if (!media || !this._lyrics?.isSynced)
+            return null;
+        const posUs = this._mpris ? this._mpris.getInterpolatedPositionUs(media) : (media.positionUs || 0);
+        const posSec = posUs > 0 ? posUs / 1e6 : 0;
+        const lrc = this._lyrics.getLinesAt(posSec);
+        if (lrc.synced && lrc.current && lrc.current.trim().length > 0 && lrc.words.length > 0)
+            return lrc;
+        return null;
     }
 
     _updateCollapsedMediaText(media, animate = true) {
-        if (!this._miniTitle || this._destroyed)
-            return;
-        const nextText = this._resolveCollapsedMediaText(media);
-        if (nextText === this._lastMiniText)
-            return;
-        this._lastMiniText = nextText;
-        this._miniTitle.remove_all_transitions();
-        this._miniTitle.text = nextText;
-        if (animate && this._collapsedMediaBox?.visible && !this._expanded) {
-            this._miniTitle.opacity = 110;
-            this._miniTitle.ease({
-                opacity: 255,
-                duration: 220,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
-        } else {
-            this._miniTitle.opacity = 255;
+        if (!this._miniTitle || !this._miniWordsBox || this._destroyed)
+            return { text: '', wordCount: 0 };
+
+        const lrc = this._resolveCollapsedLyrics(media);
+        if (lrc) {
+            this._miniTitle.visible = false;
+            this._miniWordsBox.visible = true;
+            this._lastMiniText = '';
+
+            const isNewLine = lrc.current !== this._lastMiniLineText;
+            const prevWords = this._lastMiniWords;
+            const newWords = lrc.words;
+
+            if (isNewLine) {
+                const preserved = animate ? findPreservedWordIndices(prevWords, newWords) : null;
+                this._miniWordsBox.destroy_all_children();
+                let staggerIdx = 0;
+
+                for (let i = 0; i < newWords.length; i++) {
+                    const state = i < lrc.activeWordIdx
+                        ? 'past'
+                        : i === lrc.activeWordIdx ? 'active' : 'next';
+                    const targetOp = state === 'active' ? 255 : state === 'past' ? 225 : 145;
+                    const targetScale = state === 'active' ? 1.07 : 1.0;
+                    const targetY = state === 'active' ? -1.5 : 0;
+
+                    const lbl = new St.Label({
+                        text: newWords[i],
+                        style_class: `atoll-mini-word atoll-word-${state}`,
+                        y_align: Clutter.ActorAlign.CENTER,
+                    });
+                    lbl.set_pivot_point(0.5, 0.5);
+                    lbl._wordState = state;
+                    this._miniWordsBox.add_child(lbl);
+
+                    if (animate && this._collapsedMediaBox?.visible && !this._expanded && !preserved?.has(i)) {
+                        lbl.opacity = 0;
+                        lbl.translation_y = 6;
+                        lbl.set_scale(0.95, 0.95);
+                        const delay = Math.min(180, staggerIdx * 24);
+                        staggerIdx++;
+                        lbl.ease({
+                            opacity: targetOp,
+                            translation_y: targetY,
+                            scale_x: targetScale,
+                            scale_y: targetScale,
+                            duration: 230,
+                            delay,
+                            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                        });
+                    } else {
+                        lbl.opacity = targetOp;
+                        lbl.translation_y = targetY;
+                        lbl.set_scale(targetScale, targetScale);
+                    }
+                }
+
+                this._lastMiniLineText = lrc.current;
+                this._lastMiniWords = newWords;
+                this._lastMiniWordIdx = lrc.activeWordIdx;
+
+                if (animate && this._collapsedMediaBox?.visible && !this._expanded) {
+                    const nextW = this._calcCollapsedMediaWidth(media, lrc.current, newWords.length);
+                    if (nextW !== this._curW) {
+                        this._curW = nextW;
+                        this._syncFullscreenAndPosition(true);
+                    }
+                }
+            } else if (lrc.activeWordIdx !== this._lastMiniWordIdx) {
+                this._lastMiniWordIdx = lrc.activeWordIdx;
+                const children = this._miniWordsBox.get_children();
+                for (let i = 0; i < children.length; i++) {
+                    const lbl = children[i];
+                    const nextState = i < lrc.activeWordIdx
+                        ? 'past'
+                        : i === lrc.activeWordIdx ? 'active' : 'next';
+                    if (lbl._wordState === nextState)
+                        continue;
+                    lbl._wordState = nextState;
+                    lbl.style_class = `atoll-mini-word atoll-word-${nextState}`;
+
+                    const targetOp = nextState === 'active' ? 255 : nextState === 'past' ? 225 : 145;
+                    const targetScale = nextState === 'active' ? 1.07 : 1.0;
+                    const targetY = nextState === 'active' ? -1.5 : 0;
+
+                    lbl.remove_all_transitions();
+                    if (animate && this._collapsedMediaBox?.visible && !this._expanded) {
+                        lbl.ease({
+                            opacity: targetOp,
+                            translation_y: targetY,
+                            scale_x: targetScale,
+                            scale_y: targetScale,
+                            duration: nextState === 'active' ? 175 : 210,
+                            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                        });
+                    } else {
+                        lbl.opacity = targetOp;
+                        lbl.translation_y = targetY;
+                        lbl.set_scale(targetScale, targetScale);
+                    }
+                }
+            }
+
+            return { text: lrc.current, wordCount: newWords.length };
         }
+
+        // Non-synced fallback (intro, instrumental break, plainLyrics, no lyrics, or timer)
+        this._miniWordsBox.visible = false;
+        this._clearMiniWordActors();
+        this._miniTitle.visible = true;
+
+        const nextText = media
+            ? (media.title || media.identity || 'Воспроизведение')
+            : 'Таймер активен';
+        if (nextText !== this._lastMiniText) {
+            this._lastMiniText = nextText;
+            this._miniTitle.remove_all_transitions();
+            this._miniTitle.text = nextText;
+            if (animate && this._collapsedMediaBox?.visible && !this._expanded) {
+                this._miniTitle.opacity = 0;
+                this._miniTitle.translation_y = 5;
+                this._miniTitle.ease({
+                    opacity: 255,
+                    translation_y: 0,
+                    duration: 240,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                });
+                const nextW = this._calcCollapsedMediaWidth(media, nextText, 0);
+                if (nextW !== this._curW) {
+                    this._curW = nextW;
+                    this._syncFullscreenAndPosition(true);
+                }
+            } else {
+                this._miniTitle.opacity = 255;
+                this._miniTitle.translation_y = 0;
+            }
+        }
+
+        return { text: nextText, wordCount: 0 };
     }
 
     _renderHomeMedia(media) {
@@ -1312,7 +1572,8 @@ export default class AtollDynamicIslandExtension extends Extension {
             this._playIcon.icon_name = isPlaying ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
 
             const durSec = media.lengthUs > 0 ? media.lengthUs / 1e6 : 0;
-            const posSec = media.positionUs > 0 ? media.positionUs / 1e6 : 0;
+            const posUs = this._mpris ? this._mpris.getInterpolatedPositionUs(media) : (media.positionUs || 0);
+            const posSec = posUs > 0 ? posUs / 1e6 : 0;
             this._lblElapsed.text = fmtSeconds(posSec);
             this._lblDuration.text = fmtSeconds(durSec);
 
@@ -1407,7 +1668,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             active?.playbackStatus === 'Playing'
         );
         if (shouldPoll && !this._posTimerId) {
-            this._posTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 500, () => {
+            this._posTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 1000, () => {
                 if (this._destroyed)
                     return GLib.SOURCE_REMOVE;
                 this._mpris?.pollPosition((info) => {
@@ -1423,6 +1684,29 @@ export default class AtollDynamicIslandExtension extends Extension {
         } else if (!shouldPoll) {
             this._stopPosTimer();
         }
+
+        const shouldAnimateWords = Boolean(
+            isCollapsedLyrics &&
+            active?.playbackStatus === 'Playing'
+        );
+        if (shouldAnimateWords && !this._wordAnimTimerId) {
+            this._wordAnimTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 110, () => {
+                if (this._destroyed) {
+                    this._wordAnimTimerId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                const cur = this._mpris?.active;
+                if (!cur || this._expanded || !this._collapsedMediaBox?.visible || cur.playbackStatus !== 'Playing') {
+                    this._wordAnimTimerId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                this._updateCollapsedMediaText(cur, true);
+                return GLib.SOURCE_CONTINUE;
+            });
+        } else if (!shouldAnimateWords && this._wordAnimTimerId) {
+            GLib.source_remove(this._wordAnimTimerId);
+            this._wordAnimTimerId = 0;
+        }
     }
 
     _stopPosTimer() {
@@ -1430,17 +1714,147 @@ export default class AtollDynamicIslandExtension extends Extension {
             GLib.source_remove(this._posTimerId);
             this._posTimerId = 0;
         }
+        if (this._wordAnimTimerId) {
+            GLib.source_remove(this._wordAnimTimerId);
+            this._wordAnimTimerId = 0;
+        }
     }
 
     _initMixer() {
         this._mixer = Volume.getMixerControl();
         const syncDefault = () => this._bindDefaultSink();
+        const onStreamChange = () => {
+            this._renderSinkList();
+            this._updateMicState();
+        };
         this._mixerSignals.push(
             this._mixer.connect('default-sink-changed', syncDefault),
-            this._mixer.connect('stream-added', () => this._renderSinkList()),
-            this._mixer.connect('stream-removed', () => this._renderSinkList()),
+            this._mixer.connect('default-source-changed', () => this._updateMicState()),
+            this._mixer.connect('stream-added', onStreamChange),
+            this._mixer.connect('stream-removed', onStreamChange),
         );
         this._bindDefaultSink();
+        this._updateMicState();
+    }
+
+    _updateMicState() {
+        let active = false;
+        if (this._mixer) {
+            try {
+                const outputs = this._mixer.get_source_outputs();
+                active = outputs.some((s) => {
+                    if (!s || s.is_event_stream)
+                        return false;
+                    const appId = (s.get_application_id() || '').toLowerCase();
+                    const name = (s.get_name() || '').toLowerCase();
+                    if (
+                        appId === 'org.gnome.volumecontrol' ||
+                        appId === 'org.pulseaudio.pavucontrol' ||
+                        name.includes('peak detect')
+                    ) {
+                        return false;
+                    }
+                    return true;
+                });
+            } catch (_e) {}
+        }
+        if (active !== this._micActive) {
+            this._micActive = active;
+            this._applyPrivacyChange();
+        }
+    }
+
+    _initCameraMonitor() {
+        if (!this._hasFuser)
+            return;
+        this._camCancellable = new Gio.Cancellable();
+        this._pollCameraAsync();
+        this._camPollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 2500, () => {
+            if (this._destroyed) {
+                this._camPollId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            this._pollCameraAsync();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _pollCameraAsync() {
+        if (this._destroyed || !this._hasFuser || this._camCheckBusy || !this._camCancellable)
+            return;
+
+        const devs = [];
+        try {
+            const dir = GLib.Dir.open('/dev', 0);
+            let name;
+            while ((name = dir.read_name()) !== null) {
+                if (/^video\d+$/.test(name))
+                    devs.push(`/dev/${name}`);
+            }
+            dir.close();
+        } catch (_e) {}
+
+        if (devs.length === 0) {
+            if (this._cameraActive) {
+                this._cameraActive = false;
+                this._applyPrivacyChange();
+            }
+            return;
+        }
+
+        this._camCheckBusy = true;
+        try {
+            const proc = Gio.Subprocess.new(
+                ['fuser', ...devs],
+                Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE
+            );
+            proc.wait_check_async(this._camCancellable, (p, res) => {
+                this._camCheckBusy = false;
+                if (this._destroyed)
+                    return;
+                let inUse = false;
+                try {
+                    inUse = p.wait_check_finish(res);
+                } catch (_e) {
+                    inUse = false;
+                }
+                if (inUse !== this._cameraActive) {
+                    this._cameraActive = inUse;
+                    this._applyPrivacyChange();
+                }
+            });
+        } catch (_e) {
+            this._camCheckBusy = false;
+        }
+    }
+
+    _destroyCameraMonitor() {
+        if (this._camPollId) {
+            GLib.source_remove(this._camPollId);
+            this._camPollId = 0;
+        }
+        if (this._camCancellable) {
+            this._camCancellable.cancel();
+            this._camCancellable = null;
+        }
+        this._camCheckBusy = false;
+    }
+
+    _applyPrivacyChange() {
+        if (this._destroyed)
+            return;
+        this._syncMiniPrivacyDot();
+        this._backdrop?.queue_repaint();
+        if (!this._expanded && this._collapsedMediaBox?.visible) {
+            const media = this._mpris?.active ?? null;
+            const curText = this._miniWordsBox?.visible ? this._lastMiniLineText : this._lastMiniText;
+            const wordCount = this._miniWordsBox?.visible ? this._lastMiniWords.length : 0;
+            const nextW = this._calcCollapsedMediaWidth(media, curText, wordCount);
+            if (nextW !== this._curW) {
+                this._curW = nextW;
+                this._syncFullscreenAndPosition(true);
+            }
+        }
     }
 
     _bindDefaultSink() {
