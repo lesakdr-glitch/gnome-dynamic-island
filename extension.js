@@ -123,10 +123,46 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._settings = this.getSettings();
         this._showCameraLens = this._settings.get_boolean('show-camera-lens');
-        this._settingsSigId = this._settings.connect('changed::show-camera-lens', () => {
-            this._showCameraLens = this._settings.get_boolean('show-camera-lens');
-            this._backdrop?.queue_repaint();
-        });
+        this._collapsedSyncedLyrics = this._settings.get_boolean('collapsed-synced-lyrics');
+        this._maxCollapsedWidthPct = this._settings.get_int('max-collapsed-width-percent');
+        this._privacyIndicatorEnabled = this._settings.get_boolean('privacy-indicator');
+        this._autoHideGames = this._settings.get_boolean('auto-hide-games');
+        this._volumeOsdEnabled = this._settings.get_boolean('volume-osd');
+
+        this._settingsSigIds = [
+            this._settings.connect('changed::show-camera-lens', () => {
+                this._showCameraLens = this._settings.get_boolean('show-camera-lens');
+                this._backdrop?.queue_repaint();
+            }),
+            this._settings.connect('changed::collapsed-synced-lyrics', () => {
+                this._collapsedSyncedLyrics = this._settings.get_boolean('collapsed-synced-lyrics');
+                this._syncPosTimer();
+                this._refreshView();
+            }),
+            this._settings.connect('changed::max-collapsed-width-percent', () => {
+                this._maxCollapsedWidthPct = this._settings.get_int('max-collapsed-width-percent');
+                this._refreshView();
+            }),
+            this._settings.connect('changed::privacy-indicator', () => {
+                this._privacyIndicatorEnabled = this._settings.get_boolean('privacy-indicator');
+                if (this._privacyIndicatorEnabled) {
+                    this._initCameraMonitor();
+                    this._updateMicState();
+                } else {
+                    this._destroyCameraMonitor();
+                    this._micActive = false;
+                    this._cameraActive = false;
+                }
+                this._applyPrivacyChange();
+            }),
+            this._settings.connect('changed::auto-hide-games', () => {
+                this._autoHideGames = this._settings.get_boolean('auto-hide-games');
+                this._syncFullscreenAndPosition(true);
+            }),
+            this._settings.connect('changed::volume-osd', () => {
+                this._volumeOsdEnabled = this._settings.get_boolean('volume-osd');
+            }),
+        ];
 
         this._micActive = false;
         this._cameraActive = false;
@@ -221,9 +257,11 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._destroyCameraMonitor();
         this._destroyMixer();
 
-        if (this._settings && this._settingsSigId) {
-            try { this._settings.disconnect(this._settingsSigId); } catch (_e) {}
-            this._settingsSigId = 0;
+        if (this._settings && this._settingsSigIds) {
+            for (const id of this._settingsSigIds) {
+                try { this._settings.disconnect(id); } catch (_e) {}
+            }
+            this._settingsSigIds = [];
         }
         this._settings = null;
 
@@ -234,6 +272,10 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._lyrics = null;
         this._clearMiniWordActors();
         this._miniTitle?.remove_all_transitions();
+        this._heroAppBtn?.remove_all_transitions();
+        this._playerTooltip?.remove_all_transitions();
+        this._heroTitle?.remove_all_transitions();
+        this._heroArtist?.remove_all_transitions();
         this._lastMiniText = '';
 
         this._stats?.destroy();
@@ -300,9 +342,9 @@ export default class AtollDynamicIslandExtension extends Extension {
             const isIdle = !this._expanded && !this._hudState && !this._bannerNotif && !this._mpris?.active && !this._timerRunning;
             let lensMode = 'none';
             if (isIdle) {
-                if (this._cameraActive)
+                if (this._privacyIndicatorEnabled && this._cameraActive)
                     lensMode = 'camera';
-                else if (this._micActive)
+                else if (this._privacyIndicatorEnabled && this._micActive)
                     lensMode = 'mic';
                 else if (this._showCameraLens)
                     lensMode = 'lens';
@@ -593,14 +635,97 @@ export default class AtollDynamicIslandExtension extends Extension {
         });
         this._heroArt = new ArtworkThumb(114, 14, true);
         this._heroAppBadge = new St.Icon({
-            icon_size: 28,
-            x: 88,
-            y: 88,
-            width: 28,
-            height: 28,
+            icon_size: 24,
+            width: 24,
+            height: 24,
         });
+        this._heroAppBtn = new St.Button({
+            style_class: 'atoll-app-badge-btn',
+            x: 84,
+            y: 84,
+            width: 32,
+            height: 32,
+            reactive: true,
+            track_hover: true,
+            child: this._heroAppBadge,
+        });
+        this._heroAppBtn.set_pivot_point(0.5, 0.5);
+
+        this._playerTooltip = new St.Label({
+            style_class: 'atoll-player-tooltip',
+            x: 4,
+            y: 90,
+            visible: false,
+        });
+        this._playerTooltip.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._playerTooltip.clutter_text.single_line_mode = true;
+
+        this._heroAppBtn.connect('enter-event', () => {
+            if (this._destroyed)
+                return;
+            this._heroAppBtn.remove_all_transitions();
+            this._heroAppBtn.ease({
+                scale_x: 1.08,
+                scale_y: 1.08,
+                duration: 140,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+            if (this._playerTooltip && this._playerTooltip.text) {
+                this._playerTooltip.remove_all_transitions();
+                this._playerTooltip.visible = true;
+                this._playerTooltip.opacity = 0;
+                this._playerTooltip.translation_y = 4;
+                this._playerTooltip.ease({
+                    opacity: 255,
+                    translation_y: 0,
+                    duration: 160,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            }
+        });
+        this._heroAppBtn.connect('leave-event', () => {
+            if (this._destroyed)
+                return;
+            this._heroAppBtn.remove_all_transitions();
+            this._heroAppBtn.ease({
+                scale_x: 1.0,
+                scale_y: 1.0,
+                duration: 140,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+            if (this._playerTooltip) {
+                this._playerTooltip.remove_all_transitions();
+                this._playerTooltip.ease({
+                    opacity: 0,
+                    duration: 130,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    onComplete: () => {
+                        if (!this._destroyed && this._playerTooltip && !this._heroAppBtn?.hover)
+                            this._playerTooltip.visible = false;
+                    },
+                });
+            }
+        });
+        this._heroAppBtn.connect('clicked', () => {
+            if (this._destroyed || !this._mpris || this._mpris.playerCount <= 1)
+                return;
+            this._mpris.cyclePlayer();
+            for (const actor of [this._heroTitle, this._heroArtist, this._heroArt]) {
+                if (!actor)
+                    continue;
+                actor.remove_all_transitions();
+                actor.opacity = 135;
+                actor.ease({
+                    opacity: 255,
+                    duration: 190,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                });
+            }
+        });
+
         artWrap.add_child(this._heroArt);
-        artWrap.add_child(this._heroAppBadge);
+        artWrap.add_child(this._heroAppBtn);
+        artWrap.add_child(this._playerTooltip);
         this._homeMediaBox.add_child(artWrap);
 
         const rightCol = new St.BoxLayout({
@@ -971,17 +1096,24 @@ export default class AtollDynamicIslandExtension extends Extension {
         if (!this._stats || !this._expanded || this._activeTab !== 'stats')
             return;
         const s = this._stats;
-        this._cpuCard.val.text = `${s.cpuPct.toFixed(1)}%`;
+        this._cpuCard.val.text = s.cpuTemp !== null
+            ? `${s.cpuPct.toFixed(1)}% · ${s.cpuTemp}°`
+            : `${s.cpuPct.toFixed(1)}%`;
         this._cpuCard.chart.setData(s.cpuHistory, 100);
 
         this._ramCard.val.text = `${s.ramPct.toFixed(1)}%`;
         this._ramCard.chart.setData(s.ramHistory, 100);
 
-        this._gpuCard.val.text = s.gpuPct !== null
-            ? (s.gpuTemp !== null ? `${s.gpuPct.toFixed(1)}% · ${s.gpuTemp}°` : `${s.gpuPct.toFixed(1)}%`)
-            : 'Н/Д';
-        if (s.gpuPct !== null)
+        if (s.gpuPct !== null) {
+            this._gpuCard.val.text = s.gpuTemp !== null
+                ? `${s.gpuPct.toFixed(1)}% · ${s.gpuTemp}°`
+                : `${s.gpuPct.toFixed(1)}%`;
             this._gpuCard.chart.setData(s.gpuHistory, 100);
+        } else if (s.gpuTemp !== null) {
+            this._gpuCard.val.text = `${s.gpuTemp}°`;
+        } else {
+            this._gpuCard.val.text = 'Н/Д';
+        }
 
         const peakNet = Math.max(0.5, ...s.netDownHistory, ...s.netUpHistory);
         this._netCard.dualSub.text = `↓${s.netDownMBs.toFixed(1)} MB/s  ·  ↑${s.netUpMBs.toFixed(1)} MB/s`;
@@ -1135,6 +1267,8 @@ export default class AtollDynamicIslandExtension extends Extension {
     }
 
     _shouldHideForGame() {
+        if (!this._autoHideGames)
+            return false;
         if (this._gameModeActive)
             return true;
 
@@ -1371,6 +1505,10 @@ export default class AtollDynamicIslandExtension extends Extension {
     _syncMiniPrivacyDot() {
         if (!this._miniPrivacyDot)
             return;
+        if (!this._privacyIndicatorEnabled) {
+            this._miniPrivacyDot.visible = false;
+            return;
+        }
         if (this._cameraActive) {
             this._miniPrivacyDot.style_class = 'atoll-privacy-dot-cam';
             this._miniPrivacyDot.visible = true;
@@ -1390,7 +1528,8 @@ export default class AtollDynamicIslandExtension extends Extension {
             return minW;
 
         const mon = Main.layoutManager.primaryMonitor;
-        const maxW = mon ? Math.min(Math.round(mon.width * 0.42), 720) : 640;
+        const pct = Math.max(25, Math.min(70, this._maxCollapsedWidthPct || 42)) / 100;
+        const maxW = mon ? Math.max(minW, Math.round(mon.width * pct)) : 640;
 
         let textPx = 0;
         try {
@@ -1400,7 +1539,8 @@ export default class AtollDynamicIslandExtension extends Extension {
             textPx = text.length * 7;
         }
 
-        const privacyExtra = (this._cameraActive || this._micActive) ? 18 : 0;
+        const showDot = this._privacyIndicatorEnabled && (this._cameraActive || this._micActive);
+        const privacyExtra = showDot ? 18 : 0;
         const timerExtra = this._timerRunning ? 66 : 0;
         const chromeW = (media ? 94 : 46) + timerExtra + privacyExtra;
         const wordsPad = wordCount > 1 ? (wordCount - 1) * 1.5 + 14 : 10;
@@ -1408,7 +1548,7 @@ export default class AtollDynamicIslandExtension extends Extension {
     }
 
     _resolveCollapsedLyrics(media) {
-        if (!media || !this._lyrics?.isSynced)
+        if (!media || !this._collapsedSyncedLyrics || !this._lyrics?.isSynced)
             return null;
         const posUs = this._mpris ? this._mpris.getInterpolatedPositionUs(media) : (media.positionUs || 0);
         const posSec = posUs > 0 ? posUs / 1e6 : 0;
@@ -1595,6 +1735,16 @@ export default class AtollDynamicIslandExtension extends Extension {
             this._scrubFill.style = `background-color: rgb(${r}, ${g}, ${b}); border-radius: 99px; height: 4px;`;
 
             this._heroAppBadge.gicon = this._resolvePlayerGIcon(media);
+            const players = this._mpris?.getPlayers() ?? [];
+            const activeIdx = players.findIndex((p) => p.busName === media.busName);
+            const multi = players.length > 1;
+            this._heroAppBtn.style_class = multi
+                ? 'atoll-app-badge-btn atoll-app-badge-multi'
+                : 'atoll-app-badge-btn';
+            const label = media.identity || 'Player';
+            this._playerTooltip.text = multi && activeIdx >= 0
+                ? `${label} ${activeIdx + 1}/${players.length}`
+                : label;
             this._shuffleBtn.opacity = media.shuffle ? 255 : 155;
             this._repeatIcon.icon_name = media.loopStatus === 'Track'
                 ? 'media-playlist-repeat-song-symbolic'
@@ -1649,6 +1799,7 @@ export default class AtollDynamicIslandExtension extends Extension {
         const isCollapsedLyrics = Boolean(
             !this._expanded &&
             active &&
+            this._collapsedSyncedLyrics &&
             this._lyrics?.isSynced &&
             !this._hudState &&
             !(this._bannerNotif && !this._bannerNotif._destroyed)
@@ -1738,6 +1889,13 @@ export default class AtollDynamicIslandExtension extends Extension {
     }
 
     _updateMicState() {
+        if (!this._privacyIndicatorEnabled) {
+            if (this._micActive) {
+                this._micActive = false;
+                this._applyPrivacyChange();
+            }
+            return;
+        }
         let active = false;
         if (this._mixer) {
             try {
@@ -1765,7 +1923,7 @@ export default class AtollDynamicIslandExtension extends Extension {
     }
 
     _initCameraMonitor() {
-        if (!this._hasFuser)
+        if (!this._hasFuser || !this._privacyIndicatorEnabled || this._camPollId)
             return;
         this._camCancellable = new Gio.Cancellable();
         this._pollCameraAsync();
@@ -1810,7 +1968,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             );
             proc.wait_check_async(this._camCancellable, (p, res) => {
                 this._camCheckBusy = false;
-                if (this._destroyed)
+                if (this._destroyed || !this._privacyIndicatorEnabled)
                     return;
                 let inUse = false;
                 try {
@@ -1963,7 +2121,7 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         const handleOsd = (icon, label, level, maxLevel) => {
             const mon = Main.layoutManager.primaryMonitor;
-            if (!mon || this._shouldHideForGame() || this._expanded)
+            if (!this._volumeOsdEnabled || !mon || this._shouldHideForGame() || this._expanded)
                 return false;
             const maxVal = maxLevel && maxLevel > 0 ? maxLevel : 1.0;
             const ratio = level !== undefined && level !== null ? Math.max(0, Math.min(1, level / maxVal)) : 0;

@@ -4,14 +4,42 @@ import GTop from 'gi://GTop';
 
 const HISTORY_LEN = 36;
 const FLAG_LOOPBACK = 1 << 4;
+const CPU_HWMON_NAMES = new Set(['coretemp', 'k10temp', 'zenpower']);
+
+function readSysfsText(path) {
+    try {
+        const [ok, bytes] = GLib.file_get_contents(path);
+        if (!ok)
+            return null;
+        return new TextDecoder('utf-8').decode(bytes).trim();
+    } catch (_e) {
+        return null;
+    }
+}
+
+function readTempMillideg(path) {
+    const raw = readSysfsText(path);
+    if (raw === null)
+        return null;
+    const val = Number(raw);
+    if (!Number.isFinite(val))
+        return null;
+    const c = Math.round(val / 1000);
+    return c > -40 && c < 150 ? c : null;
+}
 
 export class SystemStatsMonitor {
     constructor(onSample) {
         GTop.glibtop_init();
         this._onSample = onSample;
         this._timerId = 0;
+        this._destroyed = false;
         this._gpuBusy = false;
+        this._cancellable = new Gio.Cancellable();
         this._hasNvidiaSmi = Boolean(GLib.find_program_in_path('nvidia-smi'));
+
+        this._cpuTempPath = this._findCpuTempPath();
+        this._sysfsGpu = this._hasNvidiaSmi ? null : this._findSysfsGpuPaths();
 
         this.cpuHistory = new Array(HISTORY_LEN).fill(0);
         this.ramHistory = new Array(HISTORY_LEN).fill(0);
@@ -22,6 +50,7 @@ export class SystemStatsMonitor {
         this.diskWriteHistory = new Array(HISTORY_LEN).fill(0);
 
         this.cpuPct = 0;
+        this.cpuTemp = null;
         this.ramUsedGb = 0;
         this.ramTotalGb = 0;
         this.ramPct = 0;
@@ -42,11 +71,85 @@ export class SystemStatsMonitor {
         this._lastDiskUs = 0;
     }
 
+    _findCpuTempPath() {
+        try {
+            const root = '/sys/class/hwmon';
+            const dir = GLib.Dir.open(root, 0);
+            let entry;
+            let found = null;
+            while ((entry = dir.read_name()) !== null) {
+                const hwDir = `${root}/${entry}`;
+                const name = (readSysfsText(`${hwDir}/name`) || '').toLowerCase();
+                if (!CPU_HWMON_NAMES.has(name))
+                    continue;
+                for (const input of ['temp1_input', 'temp2_input']) {
+                    const p = `${hwDir}/${input}`;
+                    if (GLib.file_test(p, GLib.FileTest.EXISTS)) {
+                        found = p;
+                        break;
+                    }
+                }
+                if (found)
+                    break;
+            }
+            dir.close();
+            return found;
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    _findSysfsGpuPaths() {
+        try {
+            const drmRoot = '/sys/class/drm';
+            const dir = GLib.Dir.open(drmRoot, 0);
+            let entry;
+            let result = null;
+            while ((entry = dir.read_name()) !== null) {
+                if (!/^card\d+$/.test(entry))
+                    continue;
+                const devDir = `${drmRoot}/${entry}/device`;
+                const busyCandidate = `${devDir}/gpu_busy_percent`;
+                const busyPath = GLib.file_test(busyCandidate, GLib.FileTest.EXISTS) ? busyCandidate : null;
+
+                let tempPath = null;
+                const hwmonRoot = `${devDir}/hwmon`;
+                if (GLib.file_test(hwmonRoot, GLib.FileTest.IS_DIR)) {
+                    try {
+                        const hDir = GLib.Dir.open(hwmonRoot, 0);
+                        let hEntry;
+                        while ((hEntry = hDir.read_name()) !== null) {
+                            const tCand = `${hwmonRoot}/${hEntry}/temp1_input`;
+                            if (GLib.file_test(tCand, GLib.FileTest.EXISTS)) {
+                                tempPath = tCand;
+                                break;
+                            }
+                        }
+                        hDir.close();
+                    } catch (_e) {}
+                }
+
+                if (busyPath || tempPath) {
+                    result = { busyPath, tempPath };
+                    break;
+                }
+            }
+            dir.close();
+            return result;
+        } catch (_e) {
+            return null;
+        }
+    }
+
     start() {
-        if (this._timerId)
+        if (this._timerId || this._destroyed)
             return;
         this._sample();
         this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT_IDLE, 1, () => {
+            if (this._destroyed) {
+                this._timerId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
             this._sample();
             return GLib.SOURCE_CONTINUE;
         });
@@ -66,7 +169,7 @@ export class SystemStatsMonitor {
     }
 
     _sample() {
-        // CPU
+        // CPU usage & temperature
         const cpu = new GTop.glibtop_cpu();
         GTop.glibtop_get_cpu(cpu);
         const dTotal = cpu.total - this._lastCpuTotal;
@@ -76,6 +179,9 @@ export class SystemStatsMonitor {
         this._lastCpuTotal = cpu.total;
         this._lastCpuIdle = cpu.idle + cpu.iowait;
         this._push(this.cpuHistory, this.cpuPct);
+
+        if (this._cpuTempPath)
+            this.cpuTemp = readTempMillideg(this._cpuTempPath);
 
         // RAM
         const mem = new GTop.glibtop_mem();
@@ -115,8 +221,11 @@ export class SystemStatsMonitor {
         // Disk (512-byte sectors)
         this._sampleDisk(nowUs);
 
-        // GPU (async nvidia-smi)
-        this._sampleGpuAsync();
+        // GPU (NVIDIA nvidia-smi -> sysfs AMD/Intel fallback)
+        if (this._hasNvidiaSmi)
+            this._sampleNvidiaAsync();
+        else if (this._sysfsGpu)
+            this._sampleSysfsGpu();
 
         this._onSample();
     }
@@ -152,8 +261,23 @@ export class SystemStatsMonitor {
         } catch (_e) {}
     }
 
-    _sampleGpuAsync() {
-        if (!this._hasNvidiaSmi || this._gpuBusy)
+    _sampleSysfsGpu() {
+        if (this._sysfsGpu.busyPath) {
+            const raw = readSysfsText(this._sysfsGpu.busyPath);
+            if (raw !== null) {
+                const val = Number(raw);
+                if (Number.isFinite(val)) {
+                    this.gpuPct = Math.max(0, Math.min(100, val));
+                    this._push(this.gpuHistory, this.gpuPct);
+                }
+            }
+        }
+        if (this._sysfsGpu.tempPath)
+            this.gpuTemp = readTempMillideg(this._sysfsGpu.tempPath);
+    }
+
+    _sampleNvidiaAsync() {
+        if (!this._hasNvidiaSmi || this._gpuBusy || this._destroyed || !this._cancellable)
             return;
         this._gpuBusy = true;
         try {
@@ -165,8 +289,10 @@ export class SystemStatsMonitor {
                 ],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
             );
-            proc.communicate_utf8_async(null, null, (p, res) => {
+            proc.communicate_utf8_async(null, this._cancellable, (p, res) => {
                 this._gpuBusy = false;
+                if (this._destroyed)
+                    return;
                 try {
                     const [ok, stdout] = p.communicate_utf8_finish(res);
                     if (ok && stdout) {
@@ -186,6 +312,12 @@ export class SystemStatsMonitor {
     }
 
     destroy() {
+        this._destroyed = true;
         this.stop();
+        if (this._cancellable) {
+            this._cancellable.cancel();
+            this._cancellable = null;
+        }
+        this._onSample = null;
     }
 }

@@ -6,5 +6,31 @@
       <summary>Show camera lens in idle state</summary>
       <description>Display the decorative camera lens in the idle notch when neither camera nor microphone is active.</description>
     </key>
+    <key name="collapsed-synced-lyrics" type="b">
+      <default>true</default>
+      <summary>Show synced lyrics in collapsed notch</summary>
+      <description>Replace the track title in the collapsed media pill with live synced lyric lines.</description>
+    </key>
+    <key name="max-collapsed-width-percent" type="i">
+      <range min="25" max="70"/>
+      <default>42</default>
+      <summary>Max collapsed notch width (%)</summary>
+      <description>Maximum percentage of screen width that the collapsed notch may expand to fit long lyrics or titles.</description>
+    </key>
+    <key name="privacy-indicator" type="b">
+      <default>true</default>
+      <summary>Live microphone and camera privacy indicator</summary>
+      <description>Monitor active microphone and webcam streams and illuminate the notch privacy dot.</description>
+    </key>
+    <key name="auto-hide-games" type="b">
+      <default>true</default>
+      <summary>Auto-hide in games and fullscreen windows</summary>
+      <description>Automatically hide the notch when GameMode or a fullscreen window is active on the primary monitor.</description>
+    </key>
+    <key name="volume-osd" type="b">
+      <default>true</default>
+      <summary>Intercept system volume HUD</summary>
+      <description>Display volume changes inside the Dynamic Island pill instead of the default GNOME OSD.</description>
+    </key>
   </schema>
 </schemalist>

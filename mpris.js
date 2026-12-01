@@ -12,6 +12,7 @@ export class MprisManager {
         this._onUpdate = onUpdate;
         this._players = new Map();
         this._activeBus = null;
+        this._manualBus = null;
         this._nameOwnerSub = 0;
         this._propsSub = 0;
         this._seekedSub = 0;
@@ -34,6 +35,8 @@ export class MprisManager {
                     this._inspectPlayer(name);
                 } else {
                     this._players.delete(name);
+                    if (this._manualBus === name)
+                        this._manualBus = null;
                     this._pickActivePlayer();
                     this._onUpdate();
                 }
@@ -286,6 +289,12 @@ export class MprisManager {
     }
 
     _pickActivePlayer() {
+        if (this._manualBus && this._players.has(this._manualBus)) {
+            this._activeBus = this._manualBus;
+            return;
+        }
+        this._manualBus = null;
+
         let playing = null;
         let pausedWithTrack = null;
         let fallback = null;
@@ -302,6 +311,42 @@ export class MprisManager {
         }
         const chosen = playing ?? pausedWithTrack ?? fallback;
         this._activeBus = chosen ? chosen.busName : null;
+    }
+
+    getPlayers() {
+        const list = [];
+        for (const info of this._players.values()) {
+            if (info.title || info.playbackStatus !== 'Stopped' || info.busName === this._activeBus)
+                list.push(info);
+        }
+        return list.length > 0 ? list : Array.from(this._players.values());
+    }
+
+    get playerCount() {
+        return this.getPlayers().length;
+    }
+
+    setActivePlayer(busName) {
+        if (!busName || !this._players.has(busName))
+            return false;
+        this._manualBus = busName;
+        this._activeBus = busName;
+        this._onUpdate();
+        this.pollPosition(() => {
+            if (!this._destroyed && this._activeBus === busName)
+                this._onUpdate();
+        }, this._players.get(busName));
+        return true;
+    }
+
+    cyclePlayer() {
+        const list = this.getPlayers();
+        if (list.length <= 1)
+            return this.active;
+        const idx = list.findIndex((p) => p.busName === this._activeBus);
+        const next = list[(idx + 1) % list.length];
+        this.setActivePlayer(next.busName);
+        return next;
     }
 
     get active() {
@@ -460,5 +505,7 @@ export class MprisManager {
             this._seekedSub = 0;
         }
         this._players.clear();
+        this._activeBus = null;
+        this._manualBus = null;
     }
 }

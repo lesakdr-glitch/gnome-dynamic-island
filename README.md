@@ -4,19 +4,20 @@ A top-center Dynamic Island notch extension for GNOME Shell (50 / 51), written i
 
 ## Features
 
-- **MPRIS Media Player**: album artwork with ambient glow, progress scrubber, shuffle/repeat/playback controls, and animated equalizer bars.
+- **MPRIS Media Player**: album artwork with ambient glow, progress scrubber, shuffle/repeat/playback controls, animated equalizer bars, and click-to-switch support across active MPRIS players.
 - **Synced Lyrics**: LRCLIB fetching with metadata cleanup, local caching (`~/.cache/gnome-atoll/lyrics/`), dynamic notch sizing, and per-word animation in the collapsed pill.
 - **Privacy Indicator**: live orange/green indicator when microphone or webcam is active, plus a preference to hide or show the idle camera lens.
 - **Notifications**: live notification pill in the collapsed notch and a dedicated notifications tab.
 - **Timer**: built-in countdown timer with status badge in the collapsed pill.
-- **System Monitor**: live CPU, RAM, disk, network, and GPU (`nvidia-smi`) sparklines.
+- **System Monitor**: live CPU usage & temperature (`coretemp` / `k10temp` / `zenpower`), RAM, disk, network, and GPU (`nvidia-smi` or native AMD/Intel sysfs) sparklines.
+- **Preferences (`prefs.js`)**: live GSettings toggles for idle camera lens, collapsed lyrics, max notch width %, privacy indicator, game/fullscreen auto-hide, volume OSD interception, and one-click lyrics cache cleanup.
 - **Quick Utilities**: inline volume HUD, audio output sink switcher, and color picker.
-- **Fullscreen aware**: automatically hides when a fullscreen window covers the top panel.
+- **Fullscreen aware**: automatically hides when a fullscreen window covers the top panel (configurable).
 
 ## Requirements
 
 - GNOME Shell 50 or 51 (Wayland or X11)
-- Optional: `nvidia-smi` for GPU telemetry in the Stats tab
+- Optional: `nvidia-smi` for NVIDIA GPU telemetry (AMD/Intel GPUs fall back to native sysfs)
 - Optional: `fuser` (`psmisc`) for active webcam privacy indicator detection
 
 ## Installation

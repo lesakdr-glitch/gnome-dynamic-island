@@ -213,6 +213,33 @@
     padding: 4px 4px 2px 4px;
 }
 
+.atoll-app-badge-btn {
+    border-radius: 10px;
+    padding: 3px;
+    background-color: rgba(16, 16, 20, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.atoll-app-badge-btn:hover {
+    background-color: rgba(255, 255, 255, 0.20);
+    border-color: rgba(255, 255, 255, 0.36);
+}
+
+.atoll-app-badge-multi {
+    border-color: rgba(255, 255, 255, 0.34);
+}
+
+.atoll-player-tooltip {
+    background-color: rgba(12, 12, 16, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 7px;
+    padding: 2px 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.94);
+    max-width: 78px;
+}
+
 .atoll-media-title {
     font-size: 16px;
     font-weight: 700;
