@@ -79,6 +79,7 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._posTimerId = 0;
         this._leaveTimerId = 0;
+        this._lastMiniText = '';
         this._lastArtUrl = null;
         this._artPixbuf = null;
         this._accentRgb = [130, 170, 255];
@@ -102,8 +103,10 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._mpris = new MprisManager(() => this._onMprisChanged());
         this._lyrics = new LyricsManager(() => {
-            if (!this._destroyed)
+            if (!this._destroyed) {
+                this._syncPosTimer();
                 this._refreshView();
+            }
         });
         this._stats = new SystemStatsMonitor(() => this._renderStatsValues());
 
@@ -171,6 +174,8 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._lyrics?.destroy();
         this._lyrics = null;
+        this._miniTitle?.remove_all_transitions();
+        this._lastMiniText = '';
 
         this._stats?.destroy();
         this._stats = null;
@@ -291,6 +296,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             y_align: Clutter.ActorAlign.CENTER,
         });
         this._miniTitle.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._miniTitle.clutter_text.single_line_mode = true;
         this._miniTimerPill = new St.Label({
             style_class: 'atoll-timer-pill-badge',
             y_align: Clutter.ActorAlign.CENTER,
@@ -1194,9 +1200,7 @@ export default class AtollDynamicIslandExtension extends Extension {
 
                 this._miniArt.visible = Boolean(media);
                 this._miniEq.visible = Boolean(media);
-                this._miniTitle.text = media
-                    ? (media.title || media.identity || 'Воспроизведение')
-                    : 'Таймер активен';
+                this._updateCollapsedMediaText(media, false);
                 this._miniTimerPill.visible = this._timerRunning;
                 if (this._timerRunning)
                     this._miniTimerPill.text = fmtSeconds(this._timerRemainingSec);
@@ -1260,6 +1264,40 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._syncPosTimer();
         this._refreshView();
+    }
+
+    _resolveCollapsedMediaText(media) {
+        if (!media)
+            return 'Таймер активен';
+        const fallback = media.title || media.identity || 'Воспроизведение';
+        if (this._lyrics?.isSynced) {
+            const posSec = media.positionUs > 0 ? media.positionUs / 1e6 : 0;
+            const lrc = this._lyrics.getLinesAt(posSec);
+            if (lrc.synced && lrc.current && lrc.current.trim().length > 0)
+                return lrc.current;
+        }
+        return fallback;
+    }
+
+    _updateCollapsedMediaText(media, animate = true) {
+        if (!this._miniTitle || this._destroyed)
+            return;
+        const nextText = this._resolveCollapsedMediaText(media);
+        if (nextText === this._lastMiniText)
+            return;
+        this._lastMiniText = nextText;
+        this._miniTitle.remove_all_transitions();
+        this._miniTitle.text = nextText;
+        if (animate && this._collapsedMediaBox?.visible && !this._expanded) {
+            this._miniTitle.opacity = 110;
+            this._miniTitle.ease({
+                opacity: 255,
+                duration: 220,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        } else {
+            this._miniTitle.opacity = 255;
+        }
     }
 
     _renderHomeMedia(media) {
@@ -1345,22 +1383,40 @@ export default class AtollDynamicIslandExtension extends Extension {
     }
 
     _syncPosTimer() {
-        const isHome = Boolean(this._expanded && this._activeTab === 'home' && this._mpris?.active);
-        if (isHome) {
+        const active = this._mpris?.active;
+        const isHome = Boolean(this._expanded && this._activeTab === 'home' && active);
+        const isCollapsedLyrics = Boolean(
+            !this._expanded &&
+            active &&
+            this._lyrics?.isSynced &&
+            !this._hudState &&
+            !(this._bannerNotif && !this._bannerNotif._destroyed)
+        );
+        if (isHome || isCollapsedLyrics) {
             this._mpris.pollPosition((info) => {
-                if (!this._destroyed && this._expanded && this._activeTab === 'home')
+                if (this._destroyed)
+                    return;
+                if (this._expanded && this._activeTab === 'home')
                     this._renderHomeMedia(info);
+                else if (!this._expanded && this._collapsedMediaBox?.visible)
+                    this._updateCollapsedMediaText(info, true);
             });
         }
         const shouldPoll = Boolean(
-            isHome &&
-            this._mpris?.active?.playbackStatus === 'Playing'
+            (isHome || isCollapsedLyrics) &&
+            active?.playbackStatus === 'Playing'
         );
         if (shouldPoll && !this._posTimerId) {
-            this._posTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT_IDLE, 1, () => {
+            this._posTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 500, () => {
+                if (this._destroyed)
+                    return GLib.SOURCE_REMOVE;
                 this._mpris?.pollPosition((info) => {
-                    if (!this._destroyed && this._expanded && this._activeTab === 'home')
+                    if (this._destroyed)
+                        return;
+                    if (this._expanded && this._activeTab === 'home')
                         this._renderHomeMedia(info);
+                    else if (!this._expanded && this._collapsedMediaBox?.visible)
+                        this._updateCollapsedMediaText(info, true);
                 });
                 return GLib.SOURCE_CONTINUE;
             });

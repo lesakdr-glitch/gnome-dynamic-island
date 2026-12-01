@@ -280,6 +280,10 @@ export class LyricsManager {
         return this._parsed.lines.length > 0;
     }
 
+    get isSynced() {
+        return Boolean(this._parsed.synced && this._parsed.lines.length > 0);
+    }
+
     getLinesAt(positionSec) {
         const { synced, lines } = this._parsed;
         if (lines.length === 0)
