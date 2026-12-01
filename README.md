@@ -5,6 +5,7 @@ A top-center Dynamic Island notch extension for GNOME Shell (50 / 51), written i
 ## Features
 
 - **MPRIS Media Player**: album artwork with ambient glow, progress scrubber, shuffle/repeat/playback controls, and animated equalizer bars.
+- **Synced Lyrics**: automatic LRCLIB fetching with local caching (`~/.cache/gnome-atoll/lyrics/`).
 - **Notifications**: live notification pill in the collapsed notch and a dedicated notifications tab.
 - **Timer**: built-in countdown timer with status badge in the collapsed pill.
 - **System Monitor**: live CPU, RAM, disk, network, and GPU (`nvidia-smi`) sparklines.

@@ -17,6 +17,7 @@ import {
     loadArtworkPixbufAsync,
 } from './notch_shape.js';
 import { MprisManager } from './mpris.js';
+import { LyricsManager } from './lyrics.js';
 import { SystemStatsMonitor } from './stats.js';
 
 const GAMEMODE_BUS = 'com.feralinteractive.GameMode';
@@ -36,8 +37,10 @@ const W_EXPANDED = 640;
 const H_HUD = 40;
 const H_NOTIF = 42;
 const H_EXPANDED = 220;
+const H_EXPANDED_LYRICS = 256;
 const H_EXPANDED_TIMER = 240;
 const H_EXPANDED_SINKS = 262;
+const H_EXPANDED_SINKS_LYRICS = 298;
 const H_EXPANDED_STATS = 324;
 
 function fmtSeconds(sec) {
@@ -98,6 +101,10 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._initNotificationListener();
 
         this._mpris = new MprisManager(() => this._onMprisChanged());
+        this._lyrics = new LyricsManager(() => {
+            if (!this._destroyed)
+                this._refreshView();
+        });
         this._stats = new SystemStatsMonitor(() => this._renderStatsValues());
 
         this._connect(Main.layoutManager, 'monitors-changed', () => this._syncFullscreenAndPosition(false));
@@ -161,6 +168,9 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._mpris?.destroy();
         this._mpris = null;
+
+        this._lyrics?.destroy();
+        this._lyrics = null;
 
         this._stats?.destroy();
         this._stats = null;
@@ -512,6 +522,20 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._heroArtist.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         rightCol.add_child(this._heroTitle);
         rightCol.add_child(this._heroArtist);
+
+        this._lyricsBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: 'atoll-lyrics-box',
+            x_expand: true,
+            visible: false,
+        });
+        this._lyricCurrent = new St.Label({ style_class: 'atoll-lyric-current' });
+        this._lyricCurrent.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._lyricNext = new St.Label({ style_class: 'atoll-lyric-next' });
+        this._lyricNext.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._lyricsBox.add_child(this._lyricCurrent);
+        this._lyricsBox.add_child(this._lyricNext);
+        rightCol.add_child(this._lyricsBox);
 
         // Full-width scrubber + timestamps tucked below left/right
         const scrubCol = new St.BoxLayout({
@@ -1124,6 +1148,8 @@ export default class AtollDynamicIslandExtension extends Extension {
                 this._curH = this._sinkPickerOpen ? H_EXPANDED_STATS + 38 : H_EXPANDED_STATS;
             else if (this._activeTab === 'timer')
                 this._curH = this._sinkPickerOpen ? H_EXPANDED_TIMER + 38 : H_EXPANDED_TIMER;
+            else if (this._activeTab === 'home' && media && this._lyrics?.hasLyrics)
+                this._curH = this._sinkPickerOpen ? H_EXPANDED_SINKS_LYRICS : H_EXPANDED_LYRICS;
             else
                 this._curH = this._sinkPickerOpen ? H_EXPANDED_SINKS : H_EXPANDED;
             this._topR = 14;
@@ -1203,6 +1229,10 @@ export default class AtollDynamicIslandExtension extends Extension {
 
     _onMprisChanged() {
         const media = this._mpris?.active ?? null;
+        if (media)
+            this._lyrics?.setTrack(media);
+        else
+            this._lyrics?.clear();
         if (media && media.artUrl && media.artUrl !== this._lastArtUrl) {
             this._lastArtUrl = media.artUrl;
             loadArtworkPixbufAsync(media.artUrl, (pixbuf, accent) => {
@@ -1247,6 +1277,16 @@ export default class AtollDynamicIslandExtension extends Extension {
             const posSec = media.positionUs > 0 ? media.positionUs / 1e6 : 0;
             this._lblElapsed.text = fmtSeconds(posSec);
             this._lblDuration.text = fmtSeconds(durSec);
+
+            const lrc = this._lyrics?.getLinesAt(posSec);
+            if (lrc && lrc.hasLyrics) {
+                this._lyricsBox.visible = true;
+                this._lyricCurrent.text = lrc.current || '♪';
+                this._lyricNext.text = lrc.next || '';
+                this._lyricNext.visible = Boolean(lrc.next);
+            } else {
+                this._lyricsBox.visible = false;
+            }
 
             const [sw] = this._scrubBtn.get_size();
             const trackW = sw > 40 ? sw : 420;

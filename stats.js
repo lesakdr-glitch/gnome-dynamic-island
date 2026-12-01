@@ -11,6 +11,7 @@ export class SystemStatsMonitor {
         this._onSample = onSample;
         this._timerId = 0;
         this._gpuBusy = false;
+        this._hasNvidiaSmi = Boolean(GLib.find_program_in_path('nvidia-smi'));
 
         this.cpuHistory = new Array(HISTORY_LEN).fill(0);
         this.ramHistory = new Array(HISTORY_LEN).fill(0);
@@ -152,7 +153,7 @@ export class SystemStatsMonitor {
     }
 
     _sampleGpuAsync() {
-        if (this._gpuBusy)
+        if (!this._hasNvidiaSmi || this._gpuBusy)
             return;
         this._gpuBusy = true;
         try {
