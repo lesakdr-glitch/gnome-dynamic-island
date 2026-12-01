@@ -7,6 +7,34 @@ const LRCLIB_SEARCH_URL = 'https://lrclib.net/api/search';
 const USER_AGENT = 'gnome-atoll/1.0';
 const LRC_TAG_RE = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
 
+const SPEED_VARIANT_RE = /\b(slowed|speed\s*up|sped\s*up|nightcore|reverb)\b/i;
+const BRACKET_NOISE_RE = /\s*[\(\[]\s*(?:slowed|speed\s*up|sped\s*up|reverb|nightcore|remix|official|lyric(?:\s+video)?|lyrics|audio|music\s+video|video|visualizer|explicit|clean|prod\.?|feat\.?|ft\.?|featuring|clip|клип|премьера|сниппет)[^\)\]]*[\)\]]/gi;
+const FEAT_TAIL_RE = /\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i;
+const CHANNEL_TAIL_RE = /\s*(?:\||\/\/|—)\s*.*$/;
+const TOPIC_SUFFIX_RE = /\s*-\s*Topic$/i;
+
+export function cleanMetadata(title = '', artist = '') {
+    const rawTitle = String(title || '').trim();
+    const rawArtist = String(artist || '').trim();
+    const isSpeedVariant = SPEED_VARIANT_RE.test(rawTitle) || SPEED_VARIANT_RE.test(rawArtist);
+
+    const cleanField = (str, stripTopic) => {
+        let s = str;
+        if (stripTopic)
+            s = s.replace(TOPIC_SUFFIX_RE, '');
+        s = s.replace(CHANNEL_TAIL_RE, '');
+        s = s.replace(BRACKET_NOISE_RE, '');
+        s = s.replace(FEAT_TAIL_RE, '');
+        s = s.replace(/\s{2,}/g, ' ').replace(/[\s\-–]+$/g, '').trim();
+        return s;
+    };
+
+    const cleanTitle = cleanField(rawTitle, false) || rawTitle;
+    const cleanArtist = cleanField(rawArtist, true) || rawArtist.replace(TOPIC_SUFFIX_RE, '').trim();
+
+    return { cleanTitle, cleanArtist, isSpeedVariant };
+}
+
 export function parseLrc(lrcText, plainText = '') {
     if (typeof lrcText === 'string' && lrcText.trim().length > 0) {
         const parsed = [];
@@ -106,7 +134,8 @@ export class LyricsManager {
         const artist = String(media.artist || '').trim();
         const album = String(media.album || '').trim();
         const durationSec = media.lengthUs > 0 ? Math.round(media.lengthUs / 1e6) : 0;
-        const key = `${artist}\0${title}\0${album}\0${durationSec}`;
+        const { cleanTitle, cleanArtist, isSpeedVariant } = cleanMetadata(title, artist);
+        const key = `${cleanArtist.toLowerCase()}\0${cleanTitle.toLowerCase()}`;
 
         if (key === this._trackKey)
             return;
@@ -128,7 +157,12 @@ export class LyricsManager {
                 this._applyPayload(cached);
                 return;
             }
-            this._fetchFromApi({ artist, title, album, durationSec }, cachePath, key, cancellable);
+            this._fetchFromApi(
+                { artist, title, album, durationSec, cleanArtist, cleanTitle, isSpeedVariant },
+                cachePath,
+                key,
+                cancellable
+            );
         });
     }
 
@@ -207,60 +241,117 @@ export class LyricsManager {
     }
 
     _fetchFromApi(meta, cachePath, key, cancellable) {
-        const query = buildQuery({
+        const step1Url = `${LRCLIB_GET_URL}?${buildQuery({
             artist_name: meta.artist,
             track_name: meta.title,
             album_name: meta.album,
             duration: meta.durationSec > 0 ? meta.durationSec : undefined,
-        });
-        const getUrl = `${LRCLIB_GET_URL}?${query}`;
+        })}`;
 
-        this._httpGetJson(getUrl, cancellable, (status, data) => {
+        const runStep3Search = () => {
             if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
                 return;
-            if (status === Soup.Status.OK && data && (data.syncedLyrics || data.plainLyrics)) {
+            const q = [meta.cleanArtist, meta.cleanTitle].filter(Boolean).join(' ').trim();
+            if (!q) {
+                this._saveToCache(cachePath, { syncedLyrics: '', plainLyrics: '' });
+                return;
+            }
+            const searchUrl = `${LRCLIB_SEARCH_URL}?${buildQuery({ q })}`;
+            this._httpGetJson(searchUrl, cancellable, (s3, list) => {
+                if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
+                    return;
+                const best = this._pickSearchResult(
+                    list,
+                    meta.cleanTitle,
+                    meta.cleanArtist,
+                    meta.durationSec,
+                    meta.isSpeedVariant
+                );
+                const payload = best
+                    ? { syncedLyrics: best.syncedLyrics || '', plainLyrics: best.plainLyrics || '' }
+                    : { syncedLyrics: '', plainLyrics: '' };
+                if (s3 === Soup.Status.OK)
+                    this._saveToCache(cachePath, payload);
+                this._applyPayload(payload);
+            });
+        };
+
+        const runStep2Clean = () => {
+            if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
+                return;
+            const changed = meta.cleanTitle !== meta.title || meta.cleanArtist !== meta.artist;
+            if (!changed) {
+                runStep3Search();
+                return;
+            }
+            const step2Url = `${LRCLIB_GET_URL}?${buildQuery({
+                artist_name: meta.cleanArtist,
+                track_name: meta.cleanTitle,
+                duration: !meta.isSpeedVariant && meta.durationSec > 0 ? meta.durationSec : undefined,
+            })}`;
+            this._httpGetJson(step2Url, cancellable, (s2, data2) => {
+                if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
+                    return;
+                if (s2 === Soup.Status.OK && data2 && (data2.syncedLyrics || data2.plainLyrics)) {
+                    const payload = {
+                        syncedLyrics: data2.syncedLyrics || '',
+                        plainLyrics: data2.plainLyrics || '',
+                    };
+                    this._saveToCache(cachePath, payload);
+                    this._applyPayload(payload);
+                    return;
+                }
+                runStep3Search();
+            });
+        };
+
+        this._httpGetJson(step1Url, cancellable, (s1, data1) => {
+            if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
+                return;
+            if (s1 === Soup.Status.OK && data1 && (data1.syncedLyrics || data1.plainLyrics)) {
                 const payload = {
-                    syncedLyrics: data.syncedLyrics || '',
-                    plainLyrics: data.plainLyrics || '',
+                    syncedLyrics: data1.syncedLyrics || '',
+                    plainLyrics: data1.plainLyrics || '',
                 };
                 this._saveToCache(cachePath, payload);
                 this._applyPayload(payload);
                 return;
             }
-
-            if (status === Soup.Status.NOT_FOUND || status === Soup.Status.OK) {
-                const q = [meta.artist, meta.title].filter(Boolean).join(' ').trim();
-                if (!q) {
-                    this._saveToCache(cachePath, { syncedLyrics: '', plainLyrics: '' });
-                    return;
-                }
-                const searchUrl = `${LRCLIB_SEARCH_URL}?${buildQuery({ q })}`;
-                this._httpGetJson(searchUrl, cancellable, (s2, list) => {
-                    if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
-                        return;
-                    const best = this._pickSearchResult(list, meta.durationSec);
-                    const payload = best
-                        ? { syncedLyrics: best.syncedLyrics || '', plainLyrics: best.plainLyrics || '' }
-                        : { syncedLyrics: '', plainLyrics: '' };
-                    if (s2 === Soup.Status.OK)
-                        this._saveToCache(cachePath, payload);
-                    this._applyPayload(payload);
-                });
-            }
+            if (s1 === Soup.Status.NOT_FOUND || s1 === Soup.Status.OK)
+                runStep2Clean();
         });
     }
 
-    _pickSearchResult(list, durationSec) {
+    _pickSearchResult(list, cleanTitle, cleanArtist, durationSec, isSpeedVariant) {
         if (!Array.isArray(list) || list.length === 0)
             return null;
+        const targetTitle = cleanTitle.toLowerCase();
+        const targetArtist = cleanArtist.toLowerCase();
         let best = null;
         let bestScore = -Infinity;
+
         for (const item of list) {
             if (!item || (!item.syncedLyrics && !item.plainLyrics))
                 continue;
-            let score = item.syncedLyrics ? 100 : 10;
-            if (durationSec > 0 && typeof item.duration === 'number')
-                score -= Math.min(50, Math.abs(item.duration - durationSec));
+            let score = item.syncedLyrics ? 1000 : 100;
+            const itemTitle = String(item.trackName || item.name || '').trim().toLowerCase();
+            const itemArtist = String(item.artistName || '').trim().toLowerCase();
+
+            const titleExact = targetTitle && itemTitle === targetTitle;
+            const artistExact = targetArtist && (itemArtist === targetArtist || itemArtist.includes(targetArtist) || targetArtist.includes(itemArtist));
+            if (titleExact)
+                score += 200;
+            if (artistExact)
+                score += 200;
+
+            if (!isSpeedVariant && durationSec > 0 && typeof item.duration === 'number') {
+                const diff = Math.abs(item.duration - durationSec);
+                if (diff <= 5)
+                    score += 150;
+                else
+                    score -= Math.min(100, diff);
+            }
+
             if (score > bestScore) {
                 bestScore = score;
                 best = item;
