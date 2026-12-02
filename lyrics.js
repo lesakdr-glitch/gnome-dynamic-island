@@ -121,7 +121,12 @@ export class LyricsManager {
     constructor(onUpdate) {
         this._onUpdate = onUpdate;
         this._destroyed = false;
-        this._session = new Soup.Session({ user_agent: USER_AGENT, timeout: 10 });
+        this._session = new Soup.Session({
+            user_agent: USER_AGENT,
+            timeout: 5,
+            max_conns: 8,
+            max_conns_per_host: 6,
+        });
         this._cancellable = null;
         this._trackKey = '';
         this._parsed = { synced: false, lines: [] };
@@ -270,85 +275,92 @@ export class LyricsManager {
     }
 
     _fetchFromApi(meta, cachePath, key, cancellable) {
+        const requests = [];
         const step1Url = `${LRCLIB_GET_URL}?${buildQuery({
             artist_name: meta.artist,
             track_name: meta.title,
             album_name: meta.album,
             duration: meta.durationSec > 0 ? meta.durationSec : undefined,
         })}`;
+        requests.push({ kind: 'get', url: step1Url });
 
-        const runStep3Search = () => {
-            if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
-                return;
-            const q = [meta.cleanArtist, meta.cleanTitle].filter(Boolean).join(' ').trim();
-            if (!q) {
-                this._saveToCache(cachePath, { syncedLyrics: '', plainLyrics: '' });
-                return;
-            }
-            const searchUrl = `${LRCLIB_SEARCH_URL}?${buildQuery({ q })}`;
-            this._httpGetJson(searchUrl, cancellable, (s3, list) => {
-                if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
-                    return;
-                const best = this._pickSearchResult(
-                    list,
-                    meta.cleanTitle,
-                    meta.cleanArtist,
-                    meta.durationSec,
-                    meta.isSpeedVariant
-                );
-                const payload = best
-                    ? { syncedLyrics: best.syncedLyrics || '', plainLyrics: best.plainLyrics || '' }
-                    : { syncedLyrics: '', plainLyrics: '' };
-                if (s3 === Soup.Status.OK)
-                    this._saveToCache(cachePath, payload);
-                this._applyPayload(payload);
-            });
-        };
-
-        const runStep2Clean = () => {
-            if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
-                return;
-            const changed = meta.cleanTitle !== meta.title || meta.cleanArtist !== meta.artist;
-            if (!changed) {
-                runStep3Search();
-                return;
-            }
+        const changed = meta.cleanTitle !== meta.title || meta.cleanArtist !== meta.artist;
+        if (changed) {
             const step2Url = `${LRCLIB_GET_URL}?${buildQuery({
                 artist_name: meta.cleanArtist,
                 track_name: meta.cleanTitle,
                 duration: !meta.isSpeedVariant && meta.durationSec > 0 ? meta.durationSec : undefined,
             })}`;
-            this._httpGetJson(step2Url, cancellable, (s2, data2) => {
-                if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
-                    return;
-                if (s2 === Soup.Status.OK && data2 && (data2.syncedLyrics || data2.plainLyrics)) {
-                    const payload = {
-                        syncedLyrics: data2.syncedLyrics || '',
-                        plainLyrics: data2.plainLyrics || '',
-                    };
-                    this._saveToCache(cachePath, payload);
-                    this._applyPayload(payload);
-                    return;
-                }
-                runStep3Search();
-            });
+            requests.push({ kind: 'get', url: step2Url });
+        }
+
+        const q = [meta.cleanArtist, meta.cleanTitle].filter(Boolean).join(' ').trim();
+        if (q) {
+            const searchUrl = `${LRCLIB_SEARCH_URL}?${buildQuery({ q })}`;
+            requests.push({ kind: 'search', url: searchUrl });
+        }
+
+        let settled = false;
+        let pending = requests.length;
+        let bestPayload = null;
+        let anyHttpOk = false;
+
+        const finish = (payload, saveOk) => {
+            if (settled || this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
+                return;
+            settled = true;
+            cancellable.cancel();
+            const finalPayload = payload || { syncedLyrics: '', plainLyrics: '' };
+            if (saveOk)
+                this._saveToCache(cachePath, finalPayload);
+            this._applyPayload(finalPayload);
         };
 
-        this._httpGetJson(step1Url, cancellable, (s1, data1) => {
-            if (this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
-                return;
-            if (s1 === Soup.Status.OK && data1 && (data1.syncedLyrics || data1.plainLyrics)) {
-                const payload = {
-                    syncedLyrics: data1.syncedLyrics || '',
-                    plainLyrics: data1.plainLyrics || '',
-                };
-                this._saveToCache(cachePath, payload);
-                this._applyPayload(payload);
-                return;
-            }
-            if (s1 === Soup.Status.NOT_FOUND || s1 === Soup.Status.OK)
-                runStep2Clean();
-        });
+        for (const req of requests) {
+            this._httpGetJson(req.url, cancellable, (status, data) => {
+                if (settled || this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
+                    return;
+                pending--;
+                if (status === Soup.Status.OK)
+                    anyHttpOk = true;
+
+                let candidate = null;
+                if (status === Soup.Status.OK && data) {
+                    if (req.kind === 'get' && (data.syncedLyrics || data.plainLyrics)) {
+                        candidate = {
+                            syncedLyrics: data.syncedLyrics || '',
+                            plainLyrics: data.plainLyrics || '',
+                        };
+                    } else if (req.kind === 'search') {
+                        const best = this._pickSearchResult(
+                            data,
+                            meta.cleanTitle,
+                            meta.cleanArtist,
+                            meta.durationSec,
+                            meta.isSpeedVariant
+                        );
+                        if (best) {
+                            candidate = {
+                                syncedLyrics: best.syncedLyrics || '',
+                                plainLyrics: best.plainLyrics || '',
+                            };
+                        }
+                    }
+                }
+
+                if (candidate) {
+                    if (candidate.syncedLyrics) {
+                        finish(candidate, true);
+                        return;
+                    }
+                    if (!bestPayload)
+                        bestPayload = candidate;
+                }
+
+                if (pending <= 0)
+                    finish(bestPayload, anyHttpOk || status === Soup.Status.NOT_FOUND);
+            });
+        }
     }
 
     _pickSearchResult(list, cleanTitle, cleanArtist, durationSec, isSpeedVariant) {
@@ -418,7 +430,7 @@ export class LyricsManager {
             };
         }
 
-        const t = Math.max(0, positionSec) + 0.12;
+        const t = Math.max(0, positionSec) + 0.35;
         let activeIdx = -1;
         let lo = 0;
         let hi = lines.length - 1;
@@ -464,7 +476,7 @@ export class LyricsManager {
             if (words.length > 0) {
                 const nextTime = activeIdx + 1 < lines.length ? lines[activeIdx + 1].time : line.time + 5.5;
                 const rawSpan = Math.max(0.7, nextTime - line.time);
-                const estSpan = Math.min(rawSpan, Math.max(1.4, words.length * 0.44));
+                const estSpan = Math.min(rawSpan, Math.max(1.1, words.length * 0.36));
                 const elapsed = Math.max(0, t - line.time);
                 const progress = Math.max(0, Math.min(0.999, elapsed / estSpan));
 

@@ -17,31 +17,35 @@
 }
 
 .atoll-mini-title {
-    font-size: 12px;
+    font-family: "SF Pro Display", "SF Pro Text", "Inter", "Adwaita Sans", sans-serif;
+    font-size: 12.5px;
     font-weight: 600;
     color: rgba(255, 255, 255, 0.94);
 }
 
 .atoll-mini-words {
-    spacing: 4px;
+    spacing: 5px;
 }
 
 .atoll-mini-word {
-    font-size: 12px;
-    font-weight: 600;
+    font-family: "SF Pro Display", "SF Pro Text", "Inter", "Adwaita Sans", sans-serif;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.15px;
     color: #ffffff;
 }
 
 .atoll-word-active {
     color: #ffffff;
+    text-shadow: 0 0 10px rgba(255, 255, 255, 0.36);
 }
 
 .atoll-word-past {
-    color: rgba(255, 255, 255, 0.88);
+    color: rgba(255, 255, 255, 0.86);
 }
 
 .atoll-word-next {
-    color: rgba(255, 255, 255, 0.42);
+    color: rgba(255, 255, 255, 0.38);
 }
 
 .atoll-privacy-dot-mic {
@@ -258,15 +262,18 @@
 }
 
 .atoll-lyric-current {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.94);
+    font-family: "SF Pro Display", "SF Pro Text", "Inter", "Adwaita Sans", sans-serif;
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: 0.15px;
+    color: rgba(255, 255, 255, 0.96);
 }
 
 .atoll-lyric-next {
-    font-size: 11.5px;
+    font-family: "SF Pro Display", "SF Pro Text", "Inter", "Adwaita Sans", sans-serif;
+    font-size: 12px;
     font-weight: 500;
-    color: rgba(255, 255, 255, 0.42);
+    color: rgba(255, 255, 255, 0.44);
 }
 
 .atoll-scrubber-col {

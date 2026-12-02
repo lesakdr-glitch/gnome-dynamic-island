@@ -1352,7 +1352,7 @@ export default class AtollDynamicIslandExtension extends Extension {
                 y: targetY,
                 width: this._curW,
                 height: this._curH,
-                duration: 280,
+                duration: 200,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             });
         } else {
@@ -1592,9 +1592,9 @@ export default class AtollDynamicIslandExtension extends Extension {
                     const state = i < lrc.activeWordIdx
                         ? 'past'
                         : i === lrc.activeWordIdx ? 'active' : 'next';
-                    const targetOp = state === 'active' ? 255 : state === 'past' ? 225 : 145;
-                    const targetScale = state === 'active' ? 1.07 : 1.0;
-                    const targetY = state === 'active' ? -1.5 : 0;
+                    const targetOp = state === 'active' ? 255 : state === 'past' ? 225 : 135;
+                    const targetScale = state === 'active' ? 1.09 : 1.0;
+                    const targetY = state === 'active' ? -2.0 : 0;
 
                     const lbl = new St.Label({
                         text: newWords[i],
@@ -1607,16 +1607,16 @@ export default class AtollDynamicIslandExtension extends Extension {
 
                     if (animate && this._collapsedMediaBox?.visible && !this._expanded && !preserved?.has(i)) {
                         lbl.opacity = 0;
-                        lbl.translation_y = 6;
+                        lbl.translation_y = 5;
                         lbl.set_scale(0.95, 0.95);
-                        const delay = Math.min(180, staggerIdx * 24);
+                        const delay = Math.min(90, staggerIdx * 14);
                         staggerIdx++;
                         lbl.ease({
                             opacity: targetOp,
                             translation_y: targetY,
                             scale_x: targetScale,
                             scale_y: targetScale,
-                            duration: 230,
+                            duration: 140,
                             delay,
                             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
                         });
@@ -1651,9 +1651,9 @@ export default class AtollDynamicIslandExtension extends Extension {
                     lbl._wordState = nextState;
                     lbl.style_class = `atoll-mini-word atoll-word-${nextState}`;
 
-                    const targetOp = nextState === 'active' ? 255 : nextState === 'past' ? 225 : 145;
-                    const targetScale = nextState === 'active' ? 1.07 : 1.0;
-                    const targetY = nextState === 'active' ? -1.5 : 0;
+                    const targetOp = nextState === 'active' ? 255 : nextState === 'past' ? 225 : 135;
+                    const targetScale = nextState === 'active' ? 1.09 : 1.0;
+                    const targetY = nextState === 'active' ? -2.0 : 0;
 
                     lbl.remove_all_transitions();
                     if (animate && this._collapsedMediaBox?.visible && !this._expanded) {
@@ -1662,7 +1662,7 @@ export default class AtollDynamicIslandExtension extends Extension {
                             translation_y: targetY,
                             scale_x: targetScale,
                             scale_y: targetScale,
-                            duration: nextState === 'active' ? 175 : 210,
+                            duration: nextState === 'active' ? 115 : 140,
                             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
                         });
                     } else {
@@ -1830,7 +1830,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             active?.playbackStatus === 'Playing'
         );
         if (shouldPoll && !this._posTimerId) {
-            this._posTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 1000, () => {
+            this._posTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 500, () => {
                 if (this._destroyed)
                     return GLib.SOURCE_REMOVE;
                 this._mpris?.pollPosition((info) => {
@@ -1852,7 +1852,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             active?.playbackStatus === 'Playing'
         );
         if (shouldAnimateWords && !this._wordAnimTimerId) {
-            this._wordAnimTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 110, () => {
+            this._wordAnimTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 75, () => {
                 if (this._destroyed) {
                     this._wordAnimTimerId = 0;
                     return GLib.SOURCE_REMOVE;
