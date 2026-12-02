@@ -301,8 +301,10 @@ export class LyricsManager {
         }
 
         let settled = false;
-        let pending = requests.length;
-        let bestPayload = null;
+        let pendingGet = requests.filter((r) => r.kind === 'get').length;
+        let pendingTotal = requests.length;
+        let bestGetPayload = null;
+        let bestSearchPayload = null;
         let anyHttpOk = false;
 
         const finish = (payload, saveOk) => {
@@ -320,17 +322,24 @@ export class LyricsManager {
             this._httpGetJson(req.url, cancellable, (status, data) => {
                 if (settled || this._destroyed || cancellable.is_cancelled() || this._trackKey !== key)
                     return;
-                pending--;
+                pendingTotal--;
+                if (req.kind === 'get')
+                    pendingGet--;
                 if (status === Soup.Status.OK)
                     anyHttpOk = true;
 
-                let candidate = null;
                 if (status === Soup.Status.OK && data) {
                     if (req.kind === 'get' && (data.syncedLyrics || data.plainLyrics)) {
-                        candidate = {
+                        const cand = {
                             syncedLyrics: data.syncedLyrics || '',
                             plainLyrics: data.plainLyrics || '',
                         };
+                        if (cand.syncedLyrics) {
+                            finish(cand, true);
+                            return;
+                        }
+                        if (!bestGetPayload)
+                            bestGetPayload = cand;
                     } else if (req.kind === 'search') {
                         const best = this._pickSearchResult(
                             data,
@@ -340,7 +349,7 @@ export class LyricsManager {
                             meta.isSpeedVariant
                         );
                         if (best) {
-                            candidate = {
+                            bestSearchPayload = {
                                 syncedLyrics: best.syncedLyrics || '',
                                 plainLyrics: best.plainLyrics || '',
                             };
@@ -348,17 +357,16 @@ export class LyricsManager {
                     }
                 }
 
-                if (candidate) {
-                    if (candidate.syncedLyrics) {
-                        finish(candidate, true);
-                        return;
-                    }
-                    if (!bestPayload)
-                        bestPayload = candidate;
+                // Prefer exact /api/get; once all /api/get requests finish, use synced search result immediately
+                if (pendingGet <= 0 && bestSearchPayload?.syncedLyrics) {
+                    finish(bestSearchPayload, true);
+                    return;
                 }
 
-                if (pending <= 0)
-                    finish(bestPayload, anyHttpOk || status === Soup.Status.NOT_FOUND);
+                if (pendingTotal <= 0) {
+                    const winner = bestGetPayload || bestSearchPayload;
+                    finish(winner, anyHttpOk || status === Soup.Status.NOT_FOUND);
+                }
             });
         }
     }
@@ -366,31 +374,65 @@ export class LyricsManager {
     _pickSearchResult(list, cleanTitle, cleanArtist, durationSec, isSpeedVariant) {
         if (!Array.isArray(list) || list.length === 0)
             return null;
-        const targetTitle = cleanTitle.toLowerCase();
-        const targetArtist = cleanArtist.toLowerCase();
+
+        const norm = (s) => String(s || '')
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        const targetTitle = norm(cleanTitle);
+        const targetArtist = norm(cleanArtist);
+        if (!targetTitle)
+            return null;
+
+        const targetTokens = new Set(targetTitle.split(' ').filter(Boolean));
         let best = null;
         let bestScore = -Infinity;
 
         for (const item of list) {
             if (!item || (!item.syncedLyrics && !item.plainLyrics))
                 continue;
-            let score = item.syncedLyrics ? 1000 : 100;
-            const itemTitle = String(item.trackName || item.name || '').trim().toLowerCase();
-            const itemArtist = String(item.artistName || '').trim().toLowerCase();
 
-            const titleExact = targetTitle && itemTitle === targetTitle;
-            const artistExact = targetArtist && (itemArtist === targetArtist || itemArtist.includes(targetArtist) || targetArtist.includes(itemArtist));
-            if (titleExact)
-                score += 200;
-            if (artistExact)
-                score += 200;
+            const itemTitle = norm(item.trackName || item.name || '');
+            const itemArtist = norm(item.artistName || '');
+            if (!itemTitle)
+                continue;
+
+            // Require title match so unrelated songs by the same artist are never picked
+            let titleScore = 0;
+            if (itemTitle === targetTitle) {
+                titleScore = 600;
+            } else if (itemTitle.includes(targetTitle) || targetTitle.includes(itemTitle)) {
+                titleScore = 350;
+            } else {
+                const itemTokens = new Set(itemTitle.split(' ').filter(Boolean));
+                let overlap = 0;
+                for (const tk of targetTokens) {
+                    if (itemTokens.has(tk))
+                        overlap++;
+                }
+                const ratio = overlap / Math.max(targetTokens.size, itemTokens.size, 1);
+                if (ratio < 0.6)
+                    continue;
+                titleScore = Math.round(300 * ratio);
+            }
+
+            const artistMatch = Boolean(
+                targetArtist &&
+                (itemArtist === targetArtist || itemArtist.includes(targetArtist) || targetArtist.includes(itemArtist))
+            );
+            if (targetArtist && !artistMatch && titleScore < 600)
+                continue;
+
+            let score = titleScore + (item.syncedLyrics ? 300 : 50) + (artistMatch ? 200 : 0);
 
             if (!isSpeedVariant && durationSec > 0 && typeof item.duration === 'number') {
                 const diff = Math.abs(item.duration - durationSec);
                 if (diff <= 5)
                     score += 150;
                 else
-                    score -= Math.min(100, diff);
+                    score -= Math.min(120, diff);
             }
 
             if (score > bestScore) {
