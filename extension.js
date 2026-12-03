@@ -111,6 +111,7 @@ export default class AtollDynamicIslandExtension extends Extension {
 
         this._posTimerId = 0;
         this._wordAnimTimerId = 0;
+        this._winSyncTimerId = 0;
         this._leaveTimerId = 0;
         this._lastMiniText = '';
         this._lastMiniLineText = '';
@@ -247,6 +248,10 @@ export default class AtollDynamicIslandExtension extends Extension {
         this._stopHudTimer();
         this._stopPosTimer();
         this._stopTimerTick();
+        if (this._winSyncTimerId) {
+            GLib.source_remove(this._winSyncTimerId);
+            this._winSyncTimerId = 0;
+        }
 
         if (this._stageGrabId) {
             try { global.stage.disconnect(this._stageGrabId); } catch (_e) {}
@@ -1193,15 +1198,27 @@ export default class AtollDynamicIslandExtension extends Extension {
         }
     }
 
+    _scheduleWinSync() {
+        if (this._destroyed || this._winSyncTimerId)
+            return;
+        this._winSyncTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 60, () => {
+            this._winSyncTimerId = 0;
+            if (!this._destroyed)
+                this._syncFullscreenAndPosition(false);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _watchWindow(win) {
         if (!win || this._winSignals.has(win))
             return;
         const sync = () => this._syncFullscreenAndPosition(false);
+        const debouncedSync = () => this._scheduleWinSync();
         const ids = [
             win.connect('notify::fullscreen', sync),
             win.connect('notify::minimized', sync),
-            win.connect('size-changed', sync),
-            win.connect('position-changed', sync),
+            win.connect('size-changed', debouncedSync),
+            win.connect('position-changed', debouncedSync),
             win.connect('workspace-changed', sync),
             win.connect('unmanaging', () => {
                 const list = this._winSignals.get(win);
@@ -1830,7 +1847,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             active?.playbackStatus === 'Playing'
         );
         if (shouldPoll && !this._posTimerId) {
-            this._posTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 500, () => {
+            this._posTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 1000, () => {
                 if (this._destroyed)
                     return GLib.SOURCE_REMOVE;
                 this._mpris?.pollPosition((info) => {
@@ -1852,7 +1869,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             active?.playbackStatus === 'Playing'
         );
         if (shouldAnimateWords && !this._wordAnimTimerId) {
-            this._wordAnimTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 75, () => {
+            this._wordAnimTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 110, () => {
                 if (this._destroyed) {
                     this._wordAnimTimerId = 0;
                     return GLib.SOURCE_REMOVE;
@@ -1938,7 +1955,7 @@ export default class AtollDynamicIslandExtension extends Extension {
             return;
         this._camCancellable = new Gio.Cancellable();
         this._pollCameraAsync();
-        this._camPollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 2500, () => {
+        this._camPollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE, 5000, () => {
             if (this._destroyed) {
                 this._camPollId = 0;
                 return GLib.SOURCE_REMOVE;
