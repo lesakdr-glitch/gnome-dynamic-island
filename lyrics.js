@@ -169,7 +169,7 @@ export class LyricsManager {
         const album = String(media.album || '').trim();
         const durationSec = media.lengthUs > 0 ? Math.round(media.lengthUs / 1e6) : 0;
         const { cleanTitle, cleanArtist, isSpeedVariant } = cleanMetadata(title, artist);
-        const key = `${cleanArtist.toLowerCase()}\0${cleanTitle.toLowerCase()}`;
+        const key = `${cleanArtist.toLowerCase()}::${cleanTitle.toLowerCase()}`;
 
         if (key === this._trackKey)
             return;
@@ -179,7 +179,10 @@ export class LyricsManager {
         this._cancelInFlight();
         this._onUpdate?.();
 
-        const hash = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, key, -1);
+        const hash = GLib.compute_checksum_for_bytes(
+            GLib.ChecksumType.SHA256,
+            new TextEncoder().encode(key)
+        );
         const cachePath = GLib.build_filenamev([this._cacheDir, `${hash}.json`]);
         const cancellable = new Gio.Cancellable();
         this._cancellable = cancellable;
